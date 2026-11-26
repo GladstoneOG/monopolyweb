@@ -1,5 +1,6 @@
 // src/engine/winConditions.ts
-import { BOARD_LINES, TOURISM_INDICES } from './boardData';
+import { BOARD_LINES, PROPERTY_COLORS, TOURISM_INDICES } from './boardData';
+import { ownsMonopoly } from './rent';
 import type { PlayerState, RoomState, TileState } from './types';
 
 export function computeNetWorth(player: PlayerState, board: readonly TileState[]): number {
@@ -28,7 +29,7 @@ export function refreshAllNetWorths(players: PlayerState[], board: readonly Tile
 export interface SpecialWinMatch {
   winnerId: string;
   reason: string;
-  winType: 'tourism' | 'line';
+  winType: 'tourism' | 'line' | 'triple_monopoly';
 }
 
 export function detectGetRichSpecialWin(state: RoomState): SpecialWinMatch | null {
@@ -63,6 +64,17 @@ export function detectGetRichSpecialWin(state: RoomState): SpecialWinMatch | nul
         };
       }
     }
+
+    const colorMonopoliesOwned = PROPERTY_COLORS.filter((color) =>
+      ownsMonopoly(state.board, color, player.id)
+    ).length;
+    if (colorMonopoliesOwned >= 3) {
+      return {
+        winnerId: player.id,
+        reason: 'Triple Color Monopoly (owns 3 complete color sets)',
+        winType: 'triple_monopoly',
+      };
+    }
   }
 
   return null;
@@ -75,6 +87,8 @@ export interface PlayerVictoryProgress {
   bestLineName: 'Bottom' | 'Left' | 'Top' | 'Right';
   bestLineOwned: number;
   bestLineTotal: number;
+  colorMonopoliesOwned: number;
+  colorMonopoliesTarget: number;
   isCloseToWin: boolean;
 }
 
@@ -111,8 +125,15 @@ export function getVictoryProgress(
         }
       }
 
+      const colorMonopoliesOwned = PROPERTY_COLORS.filter((color) =>
+        ownsMonopoly(board, color, p.id)
+      ).length;
+      const colorMonopoliesTarget = 3;
+
       const isCloseToWin =
-        tourismTotal - tourismOwned <= 2 || bestLineTotal - bestLineOwned <= 2;
+        tourismTotal - tourismOwned <= 2 ||
+        bestLineTotal - bestLineOwned <= 2 ||
+        colorMonopoliesOwned >= 2;
 
       return {
         playerId: p.id,
@@ -121,6 +142,8 @@ export function getVictoryProgress(
         bestLineName,
         bestLineOwned,
         bestLineTotal,
+        colorMonopoliesOwned,
+        colorMonopoliesTarget,
         isCloseToWin,
       };
     });

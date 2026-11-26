@@ -2,10 +2,39 @@
 
 export interface AvatarConfig {
   skinColor: string;
-  hairStyle: 'short' | 'spiky' | 'long' | 'bob' | 'bald' | 'cap';
+  hairStyle:
+    | 'short'
+    | 'spiky'
+    | 'long'
+    | 'bob'
+    | 'bald'
+    | 'cap'
+    | 'pompadour'
+    | 'twintails'
+    | 'curly'
+    | 'ponytail';
   hairColor: string;
-  expression: 'smile' | 'excited' | 'cool' | 'wink' | 'nervous';
+  expression:
+    | 'smile'
+    | 'excited'
+    | 'cool'
+    | 'wink'
+    | 'nervous'
+    | 'smirk'
+    | 'starry'
+    | 'confident';
   clothesColor: string;
+  outfitStyle?: 'suit' | 'hoodie' | 'royal' | 'resort' | 'blazer' | 'gala';
+  accessory?:
+    | 'none'
+    | 'tophat'
+    | 'crown'
+    | 'aviators'
+    | 'monocle'
+    | 'headphones'
+    | 'halo'
+    | 'horns';
+  bgStyle?: 'sky' | 'sunset' | 'emerald' | 'royal' | 'gold' | 'coral';
 }
 
 export type Ruleset = 'Classic' | 'Get Rich';
@@ -56,7 +85,11 @@ export interface TileDefinition {
 
 export interface TileState extends TileDefinition {
   owner: string | null;
-  houses: number; // 0..4 houses, 5 = Hotel
+  /**
+   * Classic: 0..4 houses, 5 = Hotel.
+   * Get Rich: 0..3 buildings (1 = Villa, 2 = Building, 3 = Hotel), 4 = Landmark.
+   */
+  houses: number;
   mortgaged: boolean;
   festivalTurns: number;
   /** Prevents decrementing on the very same turn the player activated Festival. */
@@ -187,7 +220,14 @@ export interface CasinoState {
 }
 
 export interface LastActionDetail {
-  type: 'force-acquire' | 'trade' | 'airport' | 'festival';
+  type:
+    | 'force-acquire'
+    | 'trade'
+    | 'airport'
+    | 'festival'
+    | 'angel-rent'
+    | 'angel-defense'
+    | 'landmark';
   tileIndex?: number;
 }
 

@@ -1,6 +1,11 @@
 // src/engine/botAI.ts
-import { AIRPORT_TILE_INDEX, BOARD_LINES, PROPERTY_COLORS } from './boardData';
-import { calculateForceAcquireWorth, calculateTileRent, ownsMonopoly } from './rent';
+import { AIRPORT_TILE_INDEX, BOARD_LINES, PROPERTY_COLORS, TOURISM_INDICES } from './boardData';
+import {
+  calculatePropertyWorth,
+  calculateTileRent,
+  getLandmarkLevel,
+  ownsMonopoly,
+} from './rent';
 import type {
   MonopolyActionType,
   PlayerState,
@@ -110,13 +115,14 @@ export function getNextBotAction(state: RoomState): BotDecision | null {
     }
 
     case 'go_build_select': {
+      const landmarkLvl = getLandmarkLevel(state.rules.ruleset);
       const buildable = state.board
         .filter(
           (t) =>
             t.owner === active.id &&
             t.type === 'property' &&
             !t.mortgaged &&
-            t.houses < 5 &&
+            t.houses < landmarkLvl &&
             active.money >= (t.housePrice ?? 50) + 100
         )
         .sort((a, b) => (b.price ?? 0) - (a.price ?? 0));
@@ -136,7 +142,8 @@ export function getNextBotAction(state: RoomState): BotDecision | null {
       if (owned.length > 0) {
         owned.sort(
           (a, b) =>
-            calculateTileRent(b, state.board, 7) - calculateTileRent(a, state.board, 7)
+            calculateTileRent(b, state.board, 7, false, state.rules.ruleset) -
+            calculateTileRent(a, state.board, 7, false, state.rules.ruleset)
         );
         return { actorId: active.id, action: 'festival-select', payload: owned[0].index };
       }
@@ -144,6 +151,7 @@ export function getNextBotAction(state: RoomState): BotDecision | null {
     }
 
     case 'airport_selection': {
+      const landmarkLvl = getLandmarkLevel(state.rules.ruleset);
       if (active.money >= 100) {
         const unowned = state.board
           .filter(
@@ -168,7 +176,7 @@ export function getNextBotAction(state: RoomState): BotDecision | null {
               t.type === 'property' &&
               t.owner === active.id &&
               !t.mortgaged &&
-              t.houses < 5 &&
+              t.houses < landmarkLvl &&
               active.money >= 100 + (t.housePrice ?? 50) + 150
           )
           .sort((a, b) => (b.price ?? 0) - (a.price ?? 0));
@@ -193,8 +201,14 @@ export function getNextBotAction(state: RoomState): BotDecision | null {
 
     case 'force_acquire_decision': {
       const fa = state.pendingForceAcquire;
-      if (fa && active.money - fa.worth >= 150) {
-        return { actorId: active.id, action: 'force-acquire' };
+      const faTile = fa ? state.board[fa.tileIndex] : null;
+      if (fa && faTile) {
+        const completesWin = wouldCompleteGetRichWin(active.id, faTile.index, state.board);
+        const readyForLandmark =
+          faTile.houses === 3 && active.money - fa.worth >= (faTile.housePrice ?? 50);
+        if (completesWin || readyForLandmark || active.money - fa.worth >= 80) {
+          return { actorId: active.id, action: 'force-acquire' };
+        }
       }
       return { actorId: active.id, action: 'decline-force-acquire' };
     }
@@ -318,7 +332,7 @@ function chooseGetRichRollStrategy(
       if (!tile) continue;
       if (tile.owner === null && tile.price && tile.price <= bot.money - 100) {
         score += 3;
-      } else if (tile.owner === bot.id && tile.type === 'property' && tile.houses < 5) {
+      } else if (tile.owner === bot.id && tile.type === 'property' && tile.houses < 4) {
         score += 2;
       } else if (tile.owner && tile.owner !== bot.id && !tile.mortgaged) {
         score -= 4;
@@ -391,13 +405,47 @@ export function evaluateBotTrade(
   return ratio >= 0.98;
 }
 
+function wouldCompleteGetRichWin(
+  playerId: string,
+  targetIdx: number,
+  board: readonly TileState[]
+): boolean {
+  const lines = [BOARD_LINES.bottom, BOARD_LINES.left, BOARD_LINES.top, BOARD_LINES.right];
+  for (const line of lines) {
+    if (
+      (line as readonly number[]).includes(targetIdx) &&
+      line.every((idx) => idx === targetIdx || board[idx]?.owner === playerId)
+    ) {
+      return true;
+    }
+  }
+  if (
+    (TOURISM_INDICES as readonly number[]).includes(targetIdx) &&
+    TOURISM_INDICES.every((idx) => idx === targetIdx || board[idx]?.owner === playerId)
+  ) {
+    return true;
+  }
+  const tile = board[targetIdx];
+  if (tile?.type === 'property' && tile.color) {
+    const ownedSets = PROPERTY_COLORS.filter((c) => ownsMonopoly(board, c, playerId)).length;
+    const group = board.filter((t) => t.type === 'property' && t.color === tile.color);
+    const completesThisSet =
+      !ownsMonopoly(board, tile.color, playerId) &&
+      group.every((t) => t.index === targetIdx || t.owner === playerId);
+    if (completesThisSet && ownedSets + 1 >= 3) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function valuatePropertyForBot(
   bot: PlayerState,
   tile: TileState,
   board: readonly TileState[],
   isGiving: boolean
 ): number {
-  const baseValue = calculateForceAcquireWorth(tile) || 100;
+  const baseValue = calculatePropertyWorth(tile) || 100;
   const tourismOwned = board.filter(
     (t) => (t.type === 'railroad' || t.type === 'utility') && t.owner === bot.id
   ).length;
@@ -409,13 +457,14 @@ function valuatePropertyForBot(
   } else if (tile.type === 'property' && tile.color) {
     const group = board.filter((t) => t.type === 'property' && t.color === tile.color);
     const owned = group.filter((t) => t.owner === bot.id).length;
+    const ownedSets = PROPERTY_COLORS.filter((c) => ownsMonopoly(board, c, bot.id)).length;
     if (isGiving) {
-      if (owned === group.length) multiplier = 3.5;
+      if (owned === group.length) multiplier = ownedSets >= 3 ? 5.0 : 3.5;
       else if (owned === group.length - 1) multiplier = 2.6;
       else if (owned > 1) multiplier = 1.7;
     } else {
       const nextOwned = owned + 1;
-      if (nextOwned === group.length) multiplier = 4.0;
+      if (nextOwned === group.length) multiplier = ownedSets >= 2 ? 6.0 : 4.0;
       else if (nextOwned === group.length - 1) multiplier = 2.8;
       else if (nextOwned > 1) multiplier = 1.9;
     }

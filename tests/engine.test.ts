@@ -120,7 +120,7 @@ describe('Monopoly & Get Rich Engine — Bug Fixes & Ruleset Verification', () =
   it('Bug #3 & #7: allows Get Rich hotel trading and non-turn receiver trade counter-offers while rejecting negative inputs', () => {
     const room = makePlayingRoom('Get Rich', 2000);
     room.board[1].owner = 'p1';
-    room.board[1].houses = 5; // Hotel on Bandung
+    room.board[1].houses = 4; // Landmark on Bandung in Get Rich mode
     room.board[3].owner = 'p2';
     room.phase = 'end_turn';
 
@@ -346,5 +346,194 @@ describe('Monopoly & Get Rich Engine — Bug Fixes & Ruleset Verification', () =
     expect(applied.changed).toBe(true);
     expect(applied.state.board[3].houses).toBe(1);
     expect(applied.state.activeDebt).toBeNull();
+  });
+
+  it('Get Rich: Angel Card waives rent AND still allows 2x Force Acquire (unless Landmark)', () => {
+    const room = makePlayingRoom('Get Rich', 2000);
+    // p2 owns Bandung (price $60) with 2 buildings (2 * $50 = $100 -> total worth $160 -> 2x = $320)
+    room.board[1].owner = 'p2';
+    room.board[1].houses = 2;
+    room.players[0].angelCards = 1;
+    room.players[0].position = 39;
+    room.nextForcedRoll = [1, 1]; // lands on 1 (Bandung)
+
+    const roll = applyMonopolyAction(room, 'p1', 'roll-dice');
+    const landed = resolveScheduledEffect(roll.state, 'resolve-roll', roll.scheduledEffect!.token);
+    expect(landed.state.phase).toBe('use_angel_rent');
+
+    // Use Angel Card to waive rent -> MUST still offer Force Acquire at 2x cost ($320)!
+    const angelUsed = applyMonopolyAction(landed.state, 'p1', 'use-angel-rent');
+    expect(angelUsed.changed).toBe(true);
+    expect(angelUsed.state.players[0].angelCards).toBe(0);
+    expect(angelUsed.state.players[0].money).toBe(2200); // +$200 GO salary, $0 rent paid!
+    expect(angelUsed.state.phase).toBe('force_acquire_decision');
+    expect(angelUsed.state.pendingForceAcquire?.worth).toBe(320);
+
+    // Execute Force Acquire -> p1 pays $320 to p2
+    const acquired = applyMonopolyAction(angelUsed.state, 'p1', 'force-acquire');
+    expect(acquired.changed).toBe(true);
+    expect(acquired.state.board[1].owner).toBe('p1');
+    expect(acquired.state.players[0].money).toBe(2200 - 320);
+    expect(acquired.state.players[1].money).toBe(2000 + 320);
+    // Acquired with 2 buildings (< 3) -> cannot build Landmark yet!
+    expect(acquired.state.phase).toBe('landed_build');
+    expect(acquired.state.landedBuildMaxHouses).toBe(3);
+
+    // Now test Landmark immunity when tile already has 4 buildings (Landmark)
+    const landmarkRoom = makePlayingRoom('Get Rich', 3000);
+    landmarkRoom.board[1].owner = 'p2';
+    landmarkRoom.board[1].houses = 4; // Landmark!
+    landmarkRoom.players[0].angelCards = 1;
+    landmarkRoom.players[0].position = 39;
+    landmarkRoom.nextForcedRoll = [1, 1];
+    const r2 = applyMonopolyAction(landmarkRoom, 'p1', 'roll-dice');
+    const l2 = resolveScheduledEffect(r2.state, 'resolve-roll', r2.scheduledEffect!.token);
+    const a2 = applyMonopolyAction(l2.state, 'p1', 'use-angel-rent');
+    // Landmark cannot be force-acquired -> proceeds straight to end_turn (or roll if doubles)
+    expect(a2.state.pendingForceAcquire).toBeNull();
+    expect(a2.state.phase).toBe('roll'); // [1,1] doubles gives extra roll!
+  });
+
+  it('Get Rich: caps regular buildings at 3 and requires landing on 3-building tile to build Landmark (4)', () => {
+    const room = makePlayingRoom('Get Rich', 5000);
+    // 1. Buy unowned Bandung -> max build on this visit is 3 (NOT 4 Landmark!)
+    room.players[0].position = 1;
+    room.phase = 'action';
+    const bought = applyMonopolyAction(room, 'p1', 'buy-property');
+    expect(bought.state.phase).toBe('landed_build');
+    expect(bought.state.landedBuildMaxHouses).toBe(3);
+
+    // Build all 3 regular buildings (Short, Medium, Tall)
+    const built3 = applyMonopolyAction(bought.state, 'p1', 'landed-build', { tileIndex: 1, count: 3 });
+    expect(built3.changed).toBe(true);
+    expect(built3.state.board[1].houses).toBe(3);
+
+    // Attempting to build Landmark (4) on the SAME visit MUST fail!
+    const illegalLandmark = applyMonopolyAction(built3.state, 'p1', 'landed-build', {
+      tileIndex: 1,
+      count: 1,
+    });
+    expect(illegalLandmark.changed).toBe(false);
+
+    // 2. Re-land on own 3-building property -> Landmark (4) is now unlocked!
+    const done = applyMonopolyAction(built3.state, 'p1', 'landed-build-done');
+    done.state.phase = 'roll';
+    done.state.players[0].position = 39;
+    done.state.nextForcedRoll = [1, 1];
+    const relandRoll = applyMonopolyAction(done.state, 'p1', 'roll-dice');
+    const relanded = resolveScheduledEffect(
+      relandRoll.state,
+      'resolve-roll',
+      relandRoll.scheduledEffect!.token
+    );
+    expect(relanded.state.phase).toBe('landed_build');
+    expect(relanded.state.landedBuildMaxHouses).toBe(4);
+
+    const builtLandmark = applyMonopolyAction(relanded.state, 'p1', 'landed-build', {
+      tileIndex: 1,
+      count: 1,
+    });
+    expect(builtLandmark.changed).toBe(true);
+    expect(builtLandmark.state.board[1].houses).toBe(4);
+    // Bandung 3-building tier ($90) x 2 (Landmark) = $180 without Monopoly or Festival
+    expect(calculateTileRent(builtLandmark.state.board[1], builtLandmark.state.board, 7, false, 'Get Rich')).toBe(180);
+
+    // 3. Force-acquiring an opponent's 3-building property immediately unlocks Landmark upgrade!
+    const faRoom = makePlayingRoom('Get Rich', 5000);
+    faRoom.board[1].owner = 'p2';
+    faRoom.board[1].houses = 3;
+    faRoom.players[0].position = 39;
+    faRoom.nextForcedRoll = [1, 1];
+    const r3 = applyMonopolyAction(faRoom, 'p1', 'roll-dice');
+    const l3 = resolveScheduledEffect(r3.state, 'resolve-roll', r3.scheduledEffect!.token);
+    const acq3 = applyMonopolyAction(l3.state, 'p1', 'force-acquire');
+    expect(acq3.state.phase).toBe('landed_build');
+    expect(acq3.state.landedBuildMaxHouses).toBe(4);
+    const lmAfterAcq = applyMonopolyAction(acq3.state, 'p1', 'landed-build', {
+      tileIndex: 1,
+      count: 1,
+    });
+    expect(lmAfterAcq.changed).toBe(true);
+    expect(lmAfterAcq.state.board[1].houses).toBe(4);
+  });
+
+  it('Get Rich: Triple Color Monopoly (3 full color sets) triggers instant win while Classic stays unaffected', () => {
+    const room = makePlayingRoom('Get Rich', 5000);
+    // p1 already owns Brown (1, 3) and Light Blue (6, 8, 9), and Pink (11, 13) -> needs 14 (Sydney)
+    for (const idx of [1, 3, 6, 8, 9, 11, 13]) {
+      room.board[idx].owner = 'p1';
+    }
+    room.players[0].position = 14;
+    room.phase = 'action';
+    const winRes = applyMonopolyAction(room, 'p1', 'buy-property');
+    expect(winRes.state.gameState).toBe('gameover');
+    expect(winRes.state.winReason).toContain('Triple Color Monopoly');
+
+    // Classic mode ignores Get Rich special wins
+    const classic = makePlayingRoom('Classic', 5000);
+    for (const idx of [1, 3, 6, 8, 9, 11, 13]) {
+      classic.board[idx].owner = 'p1';
+    }
+    classic.players[0].position = 14;
+    classic.phase = 'action';
+    const classicRes = applyMonopolyAction(classic, 'p1', 'buy-property');
+    expect(classicRes.state.gameState).toBe('playing');
+  });
+
+  it('Get Rich: stacks Landmark (2x), Color Monopoly (2x), and Festival (2x) multiplicatively up to 8x', () => {
+    const room = makePlayingRoom('Get Rich', 5000);
+    const bandung = room.board[1]; // base=2, 1=10, 2=30, 3=90
+    const jakarta = room.board[3];
+    bandung.owner = 'p1';
+
+    // 1x: 3 buildings (Hotel) only = $90
+    bandung.houses = 3;
+    expect(calculateTileRent(bandung, room.board, 7, false, 'Get Rich')).toBe(90);
+
+    // 2x: Landmark only = $180
+    bandung.houses = 4;
+    expect(calculateTileRent(bandung, room.board, 7, false, 'Get Rich')).toBe(180);
+
+    // 2x: Color Monopoly on unbuilt (0) & 3-building tile (3)
+    bandung.houses = 0;
+    jakarta.owner = 'p1';
+    expect(calculateTileRent(bandung, room.board, 7, false, 'Get Rich')).toBe(4);
+    bandung.houses = 3;
+    expect(calculateTileRent(bandung, room.board, 7, false, 'Get Rich')).toBe(180);
+
+    // 2x: Festival only (clear monopoly)
+    jakarta.owner = null;
+    bandung.festivalTurns = 3;
+    expect(calculateTileRent(bandung, room.board, 7, false, 'Get Rich')).toBe(180);
+
+    // 4x combinations: Landmark + Monopoly, Landmark + Festival, Monopoly + Festival
+    bandung.houses = 4;
+    bandung.festivalTurns = 0;
+    jakarta.owner = 'p1';
+    expect(calculateTileRent(bandung, room.board, 7, false, 'Get Rich')).toBe(360);
+
+    jakarta.owner = null;
+    bandung.festivalTurns = 3;
+    expect(calculateTileRent(bandung, room.board, 7, false, 'Get Rich')).toBe(360);
+
+    bandung.houses = 3;
+    jakarta.owner = 'p1';
+    expect(calculateTileRent(bandung, room.board, 7, false, 'Get Rich')).toBe(360);
+
+    // 8x: Landmark (2x) * Color Monopoly (2x) * Festival (2x) = $720 on Bandung, $11,200 on NYC!
+    bandung.houses = 4;
+    expect(calculateTileRent(bandung, room.board, 7, false, 'Get Rich')).toBe(720);
+
+    const la = room.board[37];
+    const nyc = room.board[39]; // 3-building tier = $1400
+    la.owner = 'p1';
+    nyc.owner = 'p1';
+    nyc.houses = 4;
+    nyc.festivalTurns = 3;
+    expect(calculateTileRent(nyc, room.board, 7, false, 'Get Rich')).toBe(11200);
+
+    // Classic mode stays completely unchanged ($2000 Hotel * 2 Festival = $4000)
+    nyc.houses = 5;
+    expect(calculateTileRent(nyc, room.board, 7, false, 'Classic')).toBe(4000);
   });
 });

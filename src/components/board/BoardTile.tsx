@@ -2,7 +2,16 @@
 import React from 'react';
 import type { Ruleset, TileState } from '../../engine/types';
 import { getTileGridCoords, getTileSideClass } from '../../utils/boardGeometry';
+import { BoardTileBuildings } from './CityLandmarks';
 import { SpecialTileContent } from './TileIcons';
+import {
+  CheckIcon,
+  CrownIcon,
+  FloatingEventIcon,
+  PartyIcon,
+  PlaneIcon,
+  PlusIcon,
+} from '../shared/GameIcons';
 
 export interface FloatingTileText {
   id: string;
@@ -20,7 +29,10 @@ export interface FloatingTileText {
     | 'traded'
     | 'acquired'
     | 'festival'
-    | 'airport';
+    | 'airport'
+    | 'landmark'
+    | 'angel'
+    | 'card_gain';
 }
 
 export interface TilePointerMarker {
@@ -40,6 +52,7 @@ interface BoardTileProps {
   ownerColor: string;
   ownerTint?: string;
   monopolyGlowColor: string | null;
+  rentMultiplier?: number;
   isHighlightedActive: boolean;
   highlight: TileHighlightState;
   pointers: TilePointerMarker[];
@@ -55,6 +68,7 @@ export const BoardTile: React.FC<BoardTileProps> = React.memo(
     ownerColor,
     ownerTint,
     monopolyGlowColor,
+    rentMultiplier = 1,
     isHighlightedActive,
     highlight,
     pointers,
@@ -144,6 +158,15 @@ export const BoardTile: React.FC<BoardTileProps> = React.memo(
       ...highlightStyle,
     };
 
+    const showGetRichMult = Boolean(
+      isGetRich && tile.owner && !tile.mortgaged && rentMultiplier >= 2
+    );
+    const showClassicMono = Boolean(
+      !isGetRich && isProp && monopolyGlowColor && !tile.mortgaged
+    );
+    const showFestivalTurns = Boolean(tile.festivalTurns > 0 && !tile.mortgaged);
+    const hasOuterBadges = showGetRichMult || showClassicMono || showFestivalTurns;
+
     const classNames = [
       'monopoly-tile',
       isCorner ? 'corner-tile' : 'side-tile',
@@ -154,6 +177,7 @@ export const BoardTile: React.FC<BoardTileProps> = React.memo(
       `tile-${tile.type}`,
       isHighlightedActive ? 'highlighted' : '',
       monopolyGlowColor ? 'monopoly-glow' : '',
+      hasOuterBadges ? 'has-outer-badges' : '',
     ]
       .filter(Boolean)
       .join(' ');
@@ -176,22 +200,52 @@ export const BoardTile: React.FC<BoardTileProps> = React.memo(
                   : highlight.accentColor ?? '#3b82f6',
             }}
           >
-            {highlight.badge}
+            {highlight.badge === 'check' ? (
+              <CheckIcon size={10} />
+            ) : highlight.badge === 'plus' ? (
+              <PlusIcon size={10} />
+            ) : highlight.badge === 'plane' ? (
+              <PlaneIcon size={10} />
+            ) : highlight.badge === 'festival' ? (
+              <PartyIcon size={10} />
+            ) : (
+              highlight.badge
+            )}
           </div>
         )}
 
         {/* Property Color Header Bar */}
         {isProp && tile.color && (
-          <div className={`color-bar tile-group-${tile.color}`}>
-            {monopolyGlowColor && !tile.mortgaged && (
-              <span className="monopoly-crown-tag">👑 x2</span>
-            )}
+          <div className={`color-bar tile-group-${tile.color}`} />
+        )}
+
+        {/* Upright 3D Festival Spotlight Beam */}
+        {showFestivalTurns && (
+          <div className="tile-festival-beam" aria-hidden="true">
+            <div className="festival-beam-cone" />
+            <div className="festival-beam-ring" />
           </div>
         )}
 
-        {/* Festival Boost Badge */}
-        {tile.festivalTurns > 0 && !tile.mortgaged && (
-          <div className="festival-boost-badge">👑 x2 ({tile.festivalTurns}T)</div>
+        {/* Outer-side Rent Multiplier & Festival Badges */}
+        {hasOuterBadges && (
+          <div className="tile-outer-badges">
+            {showGetRichMult && (
+              <span className={`tile-multiplier-badge mult-${rentMultiplier}`}>
+                ×{rentMultiplier}
+              </span>
+            )}
+            {showClassicMono && (
+              <span className="monopoly-crown-tag">
+                <CrownIcon size={8} /> ×2
+              </span>
+            )}
+            {showFestivalTurns && (
+              <span className="festival-boost-badge">
+                <PartyIcon size={8} /> {tile.festivalTurns}T
+              </span>
+            )}
+          </div>
         )}
 
         {/* Tile Text / Vector Content */}
@@ -223,38 +277,14 @@ export const BoardTile: React.FC<BoardTileProps> = React.memo(
           </div>
         )}
 
-        {/* 3D Houses & Gold Hotel Models */}
+        {/* 3D City Buildings & Landmarks */}
         {tile.houses > 0 && !tile.mortgaged && (
-          <div className={`tile-buildings-container ${tile.houses === 4 ? 'grid-layout' : ''}`}>
-            {tile.houses === 5 ? (
-              <div
-                className="cube-3d hotel"
-                style={{ ['--building-color' as string]: ownerColor }}
-              >
-                <div className="cube-face face-bottom" />
-                <div className="cube-face face-front" />
-                <div className="cube-face face-back" />
-                <div className="cube-face face-left" />
-                <div className="cube-face face-right" />
-                <div className="cube-face face-top" />
-              </div>
-            ) : (
-              Array.from({ length: tile.houses }).map((_, hIdx) => (
-                <div
-                  key={hIdx}
-                  className="cube-3d house"
-                  style={{ ['--building-color' as string]: ownerColor }}
-                >
-                  <div className="cube-face face-bottom" />
-                  <div className="cube-face face-front" />
-                  <div className="cube-face face-back" />
-                  <div className="cube-face face-left" />
-                  <div className="cube-face face-right" />
-                  <div className="cube-face face-top" />
-                </div>
-              ))
-            )}
-          </div>
+          <BoardTileBuildings
+            tileIndex={tile.index}
+            houses={tile.houses}
+            ruleset={ruleset}
+            ownerColor={ownerColor}
+          />
         )}
 
         {tile.mortgaged && <div className="tile-mortgaged-badge">MORTGAGED</div>}
@@ -300,7 +330,13 @@ export const BoardTile: React.FC<BoardTileProps> = React.memo(
         {/* Floating action popups */}
         {floatingTexts.map((ft) => (
           <div key={ft.id} className="tile-action-popup-wrapper">
-            <div className={`tile-action-popup ${ft.type}`}>{ft.text}</div>
+            <div
+              className={`tile-action-popup ${ft.type}`}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}
+            >
+              <FloatingEventIcon type={ft.type} size={11} />
+              <span>{ft.text}</span>
+            </div>
           </div>
         ))}
       </div>

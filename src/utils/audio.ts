@@ -160,6 +160,61 @@ class SoundSynthesizer {
     this.tone(740, 740, 0.11, 'triangle', 0.15, 0.09);
     this.tone(880, 1174, 0.25, 'triangle', 0.18, 0.18);
   }
+
+  public playAngelShield(): void {
+    const shimmer = [659, 831, 988, 1318, 1661];
+    shimmer.forEach((n, idx) => {
+      this.tone(n, n * 1.02, 0.22, 'sine', 0.13, idx * 0.045);
+    });
+    this.tone(523, 784, 0.28, 'triangle', 0.11, 0.08);
+  }
+
+  public playTakeoverStrike(): void {
+    this.tone(180, 72, 0.22, 'sawtooth', 0.2, 0);
+    this.tone(330, 494, 0.14, 'triangle', 0.16, 0.06);
+    this.tone(494, 659, 0.22, 'sawtooth', 0.12, 0.14);
+  }
+
+  public playLandmarkBuilt(): void {
+    const fanfare = [523, 659, 784, 1046, 1318, 1568];
+    fanfare.forEach((n, idx) => {
+      this.tone(n, n, 0.26, idx % 2 === 0 ? 'triangle' : 'sine', 0.15, idx * 0.065);
+    });
+  }
+
+  public playSalaryBonus(): void {
+    this.tone(988, 1175, 0.09, 'sine', 0.15, 0);
+    this.tone(1318, 1568, 0.12, 'triangle', 0.15, 0.07);
+    this.tone(1568, 2093, 0.18, 'sine', 0.14, 0.14);
+  }
+
+  public playHeavyRentHit(): void {
+    this.tone(155, 58, 0.3, 'sawtooth', 0.22, 0);
+    this.tone(240, 120, 0.22, 'square', 0.12, 0.05);
+    this.tone(110, 52, 0.34, 'triangle', 0.18, 0.12);
+  }
+
+  public playDoublesFanfare(): void {
+    const chord = [587, 740, 880, 1175, 1480];
+    chord.forEach((n, idx) => {
+      this.tone(n, n * 1.03, 0.18, idx >= 3 ? 'sine' : 'triangle', 0.15, idx * 0.045);
+    });
+  }
+
+  public playMonopolyFanfare(): void {
+    const brass = [440, 554, 659, 880, 1108, 1318];
+    brass.forEach((n, idx) => {
+      this.tone(n, n, 0.25, idx % 2 === 0 ? 'triangle' : 'sine', 0.15, idx * 0.06);
+    });
+  }
+
+  public playFireworkBurst(): void {
+    // Low launch thump + sparkling high-frequency crackle burst
+    this.tone(140, 62, 0.12, 'sine', 0.18, 0);
+    this.tone(1568, 2200, 0.14, 'triangle', 0.1, 0.1);
+    this.tone(2093, 1318, 0.16, 'sine', 0.09, 0.14);
+    this.tone(2637, 1760, 0.18, 'sine', 0.08, 0.19);
+  }
 }
 
 export const sfx = new SoundSynthesizer();

@@ -1,7 +1,8 @@
 // src/components/board/MonopolyTable.tsx
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AIRPORT_TILE_INDEX, PROPERTY_COLORS } from '../../engine/boardData';
-import type { MonopolyActionType, RoomState } from '../../engine/types';
+import { getGetRichRentMultiplier, isLandmarkTier } from '../../engine/rent';
+import type { MonopolyActionType, PropertyColor, RoomState } from '../../engine/types';
 import type { PeerLinkMode } from '../../net/protocol';
 import { sfx } from '../../utils/audio';
 import {
@@ -17,7 +18,6 @@ import { AuctionModal } from '../modals/AuctionModal';
 import { BuildManagerModal } from '../modals/BuildManagerModal';
 import { CasinoCoinModal } from '../modals/CasinoCoinModal';
 import { DeedModal } from '../modals/DeedModal';
-import { DiceRollModal } from '../modals/DiceRollModal';
 import { PhaseDecisionModals } from '../modals/PhaseDecisionModals';
 import { PlayerDetailModal } from '../modals/PlayerDetailModal';
 import {
@@ -27,15 +27,33 @@ import {
   type TradeDraftState,
 } from '../modals/TradeModals';
 import { BoardCenterDecor, type FlyingCardAnim } from './BoardCenterDecor';
+import { BoardCenterDice } from './BoardCenterDice';
+import { BoardEffectsLayer, type ActiveTileBurst } from './BoardEffectsLayer';
 import {
   BoardTile,
   type FloatingTileText,
   type TileHighlightState,
   type TilePointerMarker,
 } from './BoardTile';
+import { getLandmarkName } from './CityLandmarks';
 import { FlyingBillsLayer, type FlyingBillParticle } from './FlyingBillsLayer';
-import { PlayerTokensLayer } from './PlayerTokensLayer';
+import { GameVfxOverlay, type ActiveVfxEvent } from './GameVfxOverlay';
+import { PlayerTokensLayer, type ActiveTokenHeadEffect } from './PlayerTokensLayer';
 import { TableMoneyStacks } from './TableMoneyStacks';
+import { WorldTourBackdrop } from './WorldTourBackdrop';
+import {
+  BotIcon,
+  CameraIcon,
+  ChatIcon,
+  ClockIcon,
+  CloseIcon,
+  CloudIcon,
+  EyeIcon,
+  MapPinIcon,
+  VolumeOffIcon,
+  VolumeOnIcon,
+  ZapIcon,
+} from '../shared/GameIcons';
 
 interface MonopolyTableProps {
   room: RoomState;
@@ -46,7 +64,6 @@ interface MonopolyTableProps {
   tradeRejectedName: string | null;
   onAction: (action: MonopolyActionType, payload?: unknown) => void;
   onToggleChat: () => void;
-  onOpenThemes: () => void;
   onOpenDevConsole: () => void;
   onToggleMute: () => void;
   isMuted: boolean;
@@ -56,6 +73,19 @@ interface MonopolyTableProps {
 }
 
 const MAX_FLYING_BILLS = 18;
+const MAX_VFX_EVENTS = 6;
+const MAX_TILE_BURSTS = 12;
+
+const PROPERTY_COLOR_META: Record<PropertyColor, { label: string; hex: string }> = {
+  brown: { label: 'Brown', hex: '#92400e' },
+  lightblue: { label: 'Sky Blue', hex: '#0284c7' },
+  pink: { label: 'Pink', hex: '#db2777' },
+  orange: { label: 'Orange', hex: '#ea580c' },
+  red: { label: 'Red', hex: '#dc2626' },
+  yellow: { label: 'Yellow', hex: '#eab308' },
+  green: { label: 'Green', hex: '#16a34a' },
+  darkblue: { label: 'Dark Blue', hex: '#1d4ed8' },
+};
 
 export const MonopolyTable: React.FC<MonopolyTableProps> = ({
   room,
@@ -66,7 +96,6 @@ export const MonopolyTable: React.FC<MonopolyTableProps> = ({
   tradeRejectedName,
   onAction,
   onToggleChat,
-  onOpenThemes,
   onOpenDevConsole,
   onToggleMute,
   isMuted,
@@ -97,6 +126,9 @@ export const MonopolyTable: React.FC<MonopolyTableProps> = ({
   const [cardAnimDoneKey, setCardAnimDoneKey] = useState<string | null>(null);
   const [flyingBills, setFlyingBills] = useState<FlyingBillParticle[]>([]);
   const [floatingTexts, setFloatingTexts] = useState<FloatingTileText[]>([]);
+  const [vfxEvents, setVfxEvents] = useState<ActiveVfxEvent[]>([]);
+  const [tokenEffects, setTokenEffects] = useState<Record<string, ActiveTokenHeadEffect[]>>({});
+  const [tileBursts, setTileBursts] = useState<ActiveTileBurst[]>([]);
   const [cameraShake, setCameraShake] = useState(false);
   const [isCameraManual, setIsCameraManual] = useState(false);
   const [introState, setIntroState] = useState<{
@@ -128,6 +160,8 @@ export const MonopolyTable: React.FC<MonopolyTableProps> = ({
   const prevBoardRef = useRef(board);
   const prevPlayersRef = useRef(players);
   const prevTurnPlayerRef = useRef<string | null>(null);
+  const prevMonopolyGroupsRef = useRef<Record<string, string | null> | null>(null);
+  const lastCelebratedRollRef = useRef<string | null>(null);
 
   const applyCameraVars = useCallback(
     (x: number, y: number, scale: number, transition: string) => {
@@ -233,7 +267,7 @@ export const MonopolyTable: React.FC<MonopolyTableProps> = ({
     }
   }, [isBuildManagerOpen, tradeDraft, room.gameState, onAction]);
 
-  // Floating text helper
+  // Floating text & VFX helpers
   const pushFloatingText = useCallback(
     (tileIndex: number, text: string, type: FloatingTileText['type']) => {
       const id = `${type}_${tileIndex}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -244,6 +278,94 @@ export const MonopolyTable: React.FC<MonopolyTableProps> = ({
     },
     []
   );
+
+  const pushVfxEvent = useCallback((event: ActiveVfxEvent, durationMs = 2500) => {
+    setVfxEvents((prev) => [...prev.slice(-(MAX_VFX_EVENTS - 1)), event]);
+    setTimeout(() => {
+      setVfxEvents((prev) => prev.filter((item) => item.id !== event.id));
+    }, durationMs);
+  }, []);
+
+  const pushTokenEffect = useCallback(
+    (
+      playerId: string,
+      effect: Omit<ActiveTokenHeadEffect, 'id'>,
+      durationMs = 2300
+    ) => {
+      const id = `th_${effect.kind}_${playerId}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const full: ActiveTokenHeadEffect = { id, ...effect };
+      setTokenEffects((prev) => ({
+        ...prev,
+        [playerId]: [...(prev[playerId] ?? []).slice(-2), full],
+      }));
+      setTimeout(() => {
+        setTokenEffects((prev) => {
+          const cur = prev[playerId];
+          if (!cur) return prev;
+          const next = cur.filter((item) => item.id !== id);
+          if (next.length === 0) {
+            const copy = { ...prev };
+            delete copy[playerId];
+            return copy;
+          }
+          return { ...prev, [playerId]: next };
+        });
+      }, durationMs);
+    },
+    []
+  );
+
+  const pushTileBurst = useCallback(
+    (burst: Omit<ActiveTileBurst, 'id'>, durationMs = 2400) => {
+      const id = `tb_${burst.kind}_${burst.tileIndex}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const full: ActiveTileBurst = { id, ...burst };
+      setTileBursts((prev) => [...prev.slice(-(MAX_TILE_BURSTS - 1)), full]);
+      setTimeout(() => {
+        setTileBursts((prev) => prev.filter((item) => item.id !== id));
+      }, durationMs + (burst.delayMs ?? 0));
+    },
+    []
+  );
+
+  // Sync baseline refs when a new round starts
+  useEffect(() => {
+    prevMonopolyGroupsRef.current = null;
+    lastCelebratedRollRef.current = null;
+  }, [room.roundNumber]);
+
+  // Doubles Roll Celebration & Overhead Confetti
+  useEffect(() => {
+    if (room.gameState !== 'playing' || !rollId) {
+      lastCelebratedRollRef.current = null;
+      return;
+    }
+    if (dice[0] !== dice[1] || lastCelebratedRollRef.current === rollId || !activePlayer) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      lastCelebratedRollRef.current = rollId;
+      const pColor = getPlayerColor(players, activePlayer.id);
+      sfx.playDoublesFanfare();
+      pushTokenEffect(
+        activePlayer.id,
+        { kind: 'doubles', text: 'DOUBLES!', color: pColor },
+        2400
+      );
+      pushVfxEvent(
+        {
+          id: `dbl_${rollId}`,
+          kind: 'doubles',
+          playerName: activePlayer.name,
+          d1: dice[0],
+          d2: dice[1],
+          playerColor: pColor,
+        },
+        2600
+      );
+    }, 1150);
+
+    return () => clearTimeout(timer);
+  }, [rollId, dice, activePlayer, players, room.gameState, pushTokenEffect, pushVfxEvent]);
 
   // Token tile-by-tile hop coordinator
   const stepHop = useCallback(
@@ -298,6 +420,17 @@ export const MonopolyTable: React.FC<MonopolyTableProps> = ({
       setVisualPositions((prev) => ({ ...prev, [pId]: nextPos }));
       if (nextPos === 0 && !isBackward) {
         pushFloatingText(0, 'Salary +$200!', 'salary');
+        const pObj = players.find((pl) => pl.id === pId);
+        if (pObj) {
+          pushVfxEvent({
+            id: `sal_${pId}_${Date.now()}`,
+            kind: 'salary',
+            playerName: pObj.name,
+            amount: 200,
+            playerColor: getPlayerColor(players, pId),
+          });
+          sfx.playSalaryBonus();
+        }
       }
       sfx.playTick();
 
@@ -305,7 +438,7 @@ export const MonopolyTable: React.FC<MonopolyTableProps> = ({
         stepHop(pId, nextPos, target, isBackward, false);
       }, 220);
     },
-    [applyCameraVars, pushFloatingText]
+    [applyCameraVars, players, pushFloatingText, pushVfxEvent]
   );
 
   // Trigger hops when player positions advance (after dice modal closes)
@@ -334,7 +467,7 @@ export const MonopolyTable: React.FC<MonopolyTableProps> = ({
         if (isAirportFly) {
           sfx.playAirportWhoosh();
           setVisualPositions((prev) => ({ ...prev, [p.id]: p.position }));
-          pushFloatingText(p.position, '✈️ Arrived!', 'airport');
+          pushFloatingText(p.position, 'Arrived!', 'airport');
           setIsSettlingLanding(true);
           if (settleLandingTimerRef.current) clearTimeout(settleLandingTimerRef.current);
           settleLandingTimerRef.current = setTimeout(() => {
@@ -476,7 +609,7 @@ export const MonopolyTable: React.FC<MonopolyTableProps> = ({
     const t2 = setTimeout(() => {
       setFlyingCard(null);
       setCardAnimDoneKey(currentCardKey);
-    }, 920);
+    }, 650);
 
     return () => {
       clearTimeout(t1);
@@ -538,59 +671,337 @@ export const MonopolyTable: React.FC<MonopolyTableProps> = ({
 
     const prevBoard = prevBoardRef.current;
     const prevPlayers = prevPlayersRef.current;
+    const mkId = (prefix: string) =>
+      `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+
+    let triggeredTakeover = false;
 
     if (prevBoard.length === board.length) {
       for (let i = 0; i < board.length; i++) {
         const tile = board[i];
         const prev = prevBoard[i];
         if (!prev) continue;
-        if (tile.owner && !prev.owner) pushFloatingText(tile.index, 'Bought!', 'bought');
-        else if (tile.owner && prev.owner && tile.owner !== prev.owner) {
+        const owner = tile.owner ? players.find((p) => p.id === tile.owner) : null;
+        const ownerColor = getPlayerColor(players, tile.owner);
+
+        if (tile.owner && !prev.owner) {
+          pushFloatingText(tile.index, 'Bought!', 'bought');
+        } else if (tile.owner && prev.owner && tile.owner !== prev.owner) {
           const isForce =
             room.lastActionDetail?.type === 'force-acquire' &&
             room.lastActionDetail.tileIndex === tile.index;
-          pushFloatingText(tile.index, isForce ? 'Acquired!' : 'Traded!', isForce ? 'acquired' : 'traded');
+          if (isForce) {
+            triggeredTakeover = true;
+            const prevOwner = players.find((p) => p.id === prev.owner);
+            const prevMoneyObj = prevPlayers.find((p) => p.id === prev.owner);
+            const curMoneyObj = players.find((p) => p.id === prev.owner);
+            const paidAmt =
+              prevMoneyObj && curMoneyObj
+                ? Math.max(0, curMoneyObj.money - prevMoneyObj.money)
+                : 0;
+            pushFloatingText(tile.index, 'Acquired!', 'acquired');
+            sfx.playTakeoverStrike();
+            pushVfxEvent({
+              id: mkId('takeover'),
+              kind: 'takeover',
+              cityName: tile.name,
+              fromName: prevOwner?.name ?? 'Opponent',
+              toName: owner?.name ?? 'Player',
+              amount: paidAmt,
+              playerColor: ownerColor,
+            });
+          } else {
+            pushFloatingText(tile.index, 'Traded!', 'traded');
+          }
         }
+
         if (tile.houses > prev.houses) {
-          pushFloatingText(tile.index, tile.houses === 5 ? 'Hotel!' : 'Built!', 'built');
+          if (isLandmarkTier(tile.houses, rules.ruleset)) {
+            pushFloatingText(tile.index, 'Landmark!', 'landmark');
+            sfx.playLandmarkBuilt();
+            sfx.playFireworkBurst();
+            setCameraShake(true);
+            setTimeout(() => setCameraShake(false), 380);
+            if (owner) {
+              pushTokenEffect(
+                owner.id,
+                { kind: 'landmark', text: 'LANDMARK! ×2', color: '#fbbf24' },
+                2500
+              );
+            }
+            pushTileBurst(
+              { tileIndex: tile.index, kind: 'landmark', color: '#fbbf24' },
+              2700
+            );
+            pushVfxEvent({
+              id: mkId('landmark'),
+              kind: 'landmark',
+              cityName: tile.name,
+              landmarkName: getLandmarkName(tile.index),
+              tileIndex: tile.index,
+              playerName: owner?.name ?? 'Tycoon',
+              playerColor: ownerColor,
+            });
+          } else {
+            const builtLabel =
+              rules.ruleset === 'Get Rich'
+                ? tile.houses === 3
+                  ? 'Hotel!'
+                  : tile.houses === 2
+                  ? 'Building!'
+                  : 'Villa!'
+                : 'Built!';
+            pushFloatingText(tile.index, builtLabel, 'built');
+            sfx.playUpgrade();
+          }
         } else if (tile.houses < prev.houses) {
           pushFloatingText(tile.index, 'Sold!', 'sold');
         }
-        if (tile.mortgaged && !prev.mortgaged) pushFloatingText(tile.index, 'Mortgaged!', 'mortgaged');
+
+        if (tile.mortgaged && !prev.mortgaged) {
+          pushFloatingText(tile.index, 'Mortgaged!', 'mortgaged');
+        }
+
         if (tile.festivalTurns > 0 && prev.festivalTurns === 0) {
-          pushFloatingText(tile.index, 'Festival! 🎉', 'festival');
+          pushFloatingText(tile.index, 'Festival!', 'festival');
           sfx.playFestivalFanfare();
+          sfx.playFireworkBurst();
+          if (owner) {
+            pushTokenEffect(
+              owner.id,
+              { kind: 'festival', text: 'FESTIVAL! ×2', color: '#f59e0b' },
+              2400
+            );
+          }
+          pushTileBurst(
+            { tileIndex: tile.index, kind: 'festival', color: '#f59e0b' },
+            2500
+          );
+          pushVfxEvent({
+            id: mkId('festival'),
+            kind: 'festival',
+            cityName: tile.name,
+            playerName: owner?.name ?? 'Tycoon',
+            playerColor: ownerColor,
+          });
         }
       }
+
+      // Color Monopoly completion surge across every tile in the set
+      const currentMonopolies: Record<string, string | null> = {};
+      for (const color of PROPERTY_COLORS) {
+        const list = board.filter((t) => t.type === 'property' && t.color === color);
+        const first = list[0]?.owner ?? null;
+        currentMonopolies[color] =
+          first && list.length > 0 && list.every((t) => t.owner === first) ? first : null;
+      }
+
+      const prevMonopolies = prevMonopolyGroupsRef.current;
+      if (prevMonopolies) {
+        for (const color of PROPERTY_COLORS) {
+          const newOwnerId = currentMonopolies[color];
+          if (newOwnerId && newOwnerId !== prevMonopolies[color]) {
+            const monoOwner = players.find((p) => p.id === newOwnerId);
+            const monoPlayerColor = getPlayerColor(players, newOwnerId);
+            const meta = PROPERTY_COLOR_META[color];
+            const groupTiles = board.filter((t) => t.type === 'property' && t.color === color);
+
+            sfx.playMonopolyFanfare();
+            sfx.playFireworkBurst();
+            if (monoOwner) {
+              pushTokenEffect(
+                monoOwner.id,
+                { kind: 'monopoly', text: `${meta.label.toUpperCase()} ×2!`, color: meta.hex },
+                2500
+              );
+              pushVfxEvent(
+                {
+                  id: mkId(`mono_${color}`),
+                  kind: 'color-monopoly',
+                  playerName: monoOwner.name,
+                  colorLabel: meta.label,
+                  colorHex: meta.hex,
+                  playerColor: monoPlayerColor,
+                },
+                2600
+              );
+            }
+            groupTiles.forEach((gt, gIdx) => {
+              pushFloatingText(gt.index, 'Monopoly ×2!', 'monopoly');
+              pushTileBurst(
+                {
+                  tileIndex: gt.index,
+                  kind: 'monopoly',
+                  color: meta.hex,
+                  delayMs: gIdx * 95,
+                },
+                2500
+              );
+            });
+          }
+        }
+      }
+      prevMonopolyGroupsRef.current = currentMonopolies;
     }
 
     if (prevPlayers.length === players.length) {
-      const senders: Array<{ idx: number; amount: number }> = [];
-      const receivers: Array<{ idx: number; amount: number }> = [];
+      const senders: Array<{ id: string; name: string; idx: number; amount: number; color: string }> = [];
+      const receivers: Array<{ id: string; name: string; idx: number; amount: number; color: string }> = [];
+
       players.forEach((p, idx) => {
         const prev = prevPlayers.find((pp) => pp.id === p.id);
-        if (prev && prev.money !== p.money) {
+        if (!prev) return;
+        const pColor = getPlayerColor(players, p.id);
+
+        // Special card gain flying to HUD
+        if (p.angelCards > prev.angelCards) {
+          pushFloatingText(p.position, '+Angel', 'card_gain');
+          sfx.playDraw();
+          pushVfxEvent({
+            id: mkId('card_angel'),
+            kind: 'card-gain',
+            cardType: 'angel',
+            playerName: p.name,
+            targetCornerIndex: idx % 4,
+            playerColor: pColor,
+          });
+        }
+        if (p.oddEvenCards > prev.oddEvenCards) {
+          pushFloatingText(p.position, '+Odd/Even', 'card_gain');
+          sfx.playDraw();
+          pushVfxEvent({
+            id: mkId('card_oe'),
+            kind: 'card-gain',
+            cardType: 'odd_even',
+            playerName: p.name,
+            targetCornerIndex: idx % 4,
+            playerColor: pColor,
+          });
+        }
+        if (p.getOutOfJailCards > prev.getOutOfJailCards) {
+          pushFloatingText(p.position, '+Jail Free', 'card_gain');
+          sfx.playDraw();
+          pushVfxEvent({
+            id: mkId('card_jf'),
+            kind: 'card-gain',
+            cardType: 'jail_free',
+            playerName: p.name,
+            targetCornerIndex: idx % 4,
+            playerColor: pColor,
+          });
+        }
+
+        // Angel Card activation burst
+        if (p.angelCards < prev.angelCards) {
+          const mode = room.lastActionDetail?.type === 'angel-defense' ? 'defense' : 'rent';
+          const tileName =
+            room.lastActionDetail?.tileIndex !== undefined
+              ? board[room.lastActionDetail.tileIndex]?.name
+              : undefined;
+          pushFloatingText(p.position, 'Angel Shield!', 'angel');
+          sfx.playAngelShield();
+          pushVfxEvent({
+            id: mkId('angel_shield'),
+            kind: 'angel-shield',
+            mode,
+            playerName: p.name,
+            tileName,
+          });
+        }
+
+        if (prev.money !== p.money) {
           const diff = p.money - prev.money;
-          if (diff < 0) senders.push({ idx, amount: -diff });
-          else receivers.push({ idx, amount: diff });
+          if (diff < 0) senders.push({ id: p.id, name: p.name, idx, amount: -diff, color: pColor });
+          else receivers.push({ id: p.id, name: p.name, idx, amount: diff, color: pColor });
         }
       });
 
       if (senders.length > 0 && receivers.length > 0) {
-        spawnFlyingBills(senders[0].idx, receivers[0].idx, false, false, Math.max(senders[0].amount, receivers[0].amount));
-        sfx.playMoney();
+        const amt = Math.max(senders[0].amount, receivers[0].amount);
+        spawnFlyingBills(senders[0].idx, receivers[0].idx, false, false, amt);
+        if (amt >= 250) sfx.playHeavyRentHit();
+        else sfx.playMoney();
+        if (!triggeredTakeover) {
+          const landedPos = activePlayer?.position ?? 0;
+          const landedRentTile = board[landedPos];
+          const rentMult = landedRentTile
+            ? getGetRichRentMultiplier(landedRentTile, board, rules.ruleset).total
+            : 1;
+          pushFloatingText(landedPos, `-$${amt}`, 'rent');
+          pushTokenEffect(
+            senders[0].id,
+            { kind: 'rent-paid', text: `-$${amt.toLocaleString()}`, color: '#ef4444' },
+            2100
+          );
+          pushTokenEffect(
+            receivers[0].id,
+            { kind: 'rent-received', text: `+$${amt.toLocaleString()}`, color: '#10b981' },
+            2300
+          );
+          pushTileBurst(
+            {
+              tileIndex: landedPos,
+              kind: 'rent',
+              color: receivers[0].color,
+              multiplier: rentMult,
+            },
+            2100
+          );
+          pushVfxEvent({
+            id: mkId('cash_p2p'),
+            kind: 'cash-flow',
+            fromName: senders[0].name,
+            toName: receivers[0].name,
+            amount: amt,
+            isRent: true,
+            multiplier: rentMult,
+            fromColor: senders[0].color,
+            toColor: receivers[0].color,
+          });
+        }
       } else if (senders.length > 0) {
-        spawnFlyingBills(senders[0].idx, senders[0].idx, false, true, senders[0].amount);
+        const amt = senders[0].amount;
+        spawnFlyingBills(senders[0].idx, senders[0].idx, false, true, amt);
         sfx.playMoney();
+        pushVfxEvent({
+          id: mkId('cash_bank'),
+          kind: 'cash-flow',
+          fromName: senders[0].name,
+          toName: 'Bank',
+          amount: amt,
+          fromColor: senders[0].color,
+        });
       } else if (receivers.length > 0) {
-        spawnFlyingBills(receivers[0].idx, receivers[0].idx, true, false, receivers[0].amount);
+        const amt = receivers[0].amount;
+        spawnFlyingBills(receivers[0].idx, receivers[0].idx, true, false, amt);
         sfx.playMoney();
+        pushVfxEvent({
+          id: mkId('cash_recv'),
+          kind: 'cash-flow',
+          fromName: 'Bank',
+          toName: receivers[0].name,
+          amount: amt,
+          toColor: receivers[0].color,
+        });
       }
     }
 
     prevBoardRef.current = board;
     prevPlayersRef.current = players;
-  }, [board, players, room.gameState, room.lastActionDetail, isAnyoneMoving, pushFloatingText, spawnFlyingBills]);
+  }, [
+    board,
+    players,
+    rules.ruleset,
+    activePlayer?.position,
+    room.gameState,
+    room.lastActionDetail,
+    isAnyoneMoving,
+    pushFloatingText,
+    pushVfxEvent,
+    pushTokenEffect,
+    pushTileBurst,
+    spawnFlyingBills,
+  ]);
 
   // Zero-re-render pointer drag & pinch zoom handlers
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -712,7 +1123,7 @@ export const MonopolyTable: React.FC<MonopolyTableProps> = ({
     return () => el.removeEventListener('wheel', onWheel);
   }, [applyCameraVars]);
 
-  // Monopoly color groups memo
+  // Monopoly color groups memo & rent multipliers
   const monopolyGroups = useMemo(() => {
     const groups: Record<string, string | null> = {};
     for (const color of PROPERTY_COLORS) {
@@ -722,6 +1133,11 @@ export const MonopolyTable: React.FC<MonopolyTableProps> = ({
     }
     return groups;
   }, [board]);
+
+  const rentMultipliers = useMemo(
+    () => board.map((tile) => getGetRichRentMultiplier(tile, board, rules.ruleset).total),
+    [board, rules.ruleset]
+  );
 
   // Tile pointers map
   const pointersByTile = useMemo(() => {
@@ -876,7 +1292,7 @@ export const MonopolyTable: React.FC<MonopolyTableProps> = ({
           const sel = tradeDraft.offeredProperties.includes(idx);
           return {
             mode: sel ? 'selected' : 'selectable',
-            badge: sel ? '✓' : '+',
+            badge: sel ? 'check' : 'plus',
             accentColor: '#10b981',
           };
         }
@@ -886,7 +1302,7 @@ export const MonopolyTable: React.FC<MonopolyTableProps> = ({
         const sel = tradeDraft.demandedProperties.includes(idx);
         return {
           mode: sel ? 'selected' : 'selectable',
-          badge: sel ? '✓' : '+',
+          badge: sel ? 'check' : 'plus',
           accentColor: '#3b82f6',
         };
       }
@@ -905,7 +1321,7 @@ export const MonopolyTable: React.FC<MonopolyTableProps> = ({
 
     if (!isAnimating && phase === 'airport_selection' && isMyTurn && activePlayer) {
       if (idx !== AIRPORT_TILE_INDEX && idx !== activePlayer.position) {
-        return { mode: 'selectable', badge: '✈️', accentColor: '#0284c7' };
+        return { mode: 'selectable', badge: 'plane', accentColor: '#0284c7' };
       }
       return { mode: 'dimmed' };
     }
@@ -916,7 +1332,7 @@ export const MonopolyTable: React.FC<MonopolyTableProps> = ({
         tile.owner === myPlayerId &&
         !tile.mortgaged;
       return own
-        ? { mode: 'selectable', badge: '🎉', accentColor: '#f59e0b' }
+        ? { mode: 'selectable', badge: 'festival', accentColor: '#f59e0b' }
         : { mode: 'dimmed' };
     }
 
@@ -953,11 +1369,8 @@ export const MonopolyTable: React.FC<MonopolyTableProps> = ({
         </div>
       )}
 
-      {/* Ambient Tabletop Rings */}
-      <div className="monopoly-ambient-bg">
-        <div className="bg-glow-ring" />
-        <div className="bg-glow-ring-alt" />
-      </div>
+      {/* World-Tour Resort Diorama Backdrop */}
+      <WorldTourBackdrop variant="game" />
 
       {/* Isometric 3D Camera Rig */}
       <div ref={wrapperRef} className="monopoly-board-wrapper">
@@ -977,6 +1390,7 @@ export const MonopolyTable: React.FC<MonopolyTableProps> = ({
                   ownerColor={getPlayerColor(players, tile.owner)}
                   ownerTint={getPlayerColorTint(players, tile.owner)}
                   monopolyGlowColor={monoOwner ? getPlayerColor(players, monoOwner) : null}
+                  rentMultiplier={rentMultipliers[tile.index] ?? 1}
                   isHighlightedActive={activeLandedIdx === tile.index}
                   highlight={getHighlightForTile(tile.index)}
                   pointers={pointersByTile[tile.index] ?? []}
@@ -995,12 +1409,28 @@ export const MonopolyTable: React.FC<MonopolyTableProps> = ({
               flyingCard={flyingCard}
             />
 
+            <BoardCenterDice
+              rollId={rollId}
+              die1={dice[0]}
+              die2={dice[1]}
+              activePlayerColor={getPlayerColor(players, activePlayer?.id ?? null)}
+              activePlayerName={activePlayer?.name ?? 'Player'}
+              onAnimationChange={setIsDiceRolling}
+            />
+
+            <BoardEffectsLayer
+              board={board}
+              bursts={tileBursts}
+              hidden={Boolean(tradePickMode || viewingIncomingBoard)}
+            />
+
             <PlayerTokensLayer
               players={players}
               visualPositions={visualPositions}
               movingSteps={movingSteps}
               activePlayerId={room.gameState === 'playing' ? activePlayer?.id ?? null : null}
               hidden={Boolean(tradePickMode || viewingIncomingBoard)}
+              tokenEffects={tokenEffects}
             />
           </div>
         </div>
@@ -1008,21 +1438,45 @@ export const MonopolyTable: React.FC<MonopolyTableProps> = ({
 
       {/* Top Header Bar */}
       <div className="monopoly-top-middle-header">
-        <span className="header-mode-pill">
-          {connectionMode === 'p2p-webrtc'
-            ? `⚡ P2P · ${room.code}`
-            : connectionMode === 'ws-relay'
-            ? `☁️ Relay · ${room.code}`
-            : `🤖 Solo`}
+        <span
+          className="header-mode-pill"
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+        >
+          {connectionMode === 'p2p-webrtc' ? (
+            <>
+              <ZapIcon size={13} color="#34d399" />
+              <span>P2P · {room.code}</span>
+            </>
+          ) : connectionMode === 'ws-relay' ? (
+            <>
+              <CloudIcon size={13} color="#38bdf8" />
+              <span>Relay · {room.code}</span>
+            </>
+          ) : (
+            <>
+              <BotIcon size={13} color="#fbbf24" />
+              <span>Solo</span>
+            </>
+          )}
         </span>
-        <button type="button" className="top-header-btn" onClick={onToggleChat}>
-          💬 Chat {unreadChat > 0 ? `(${unreadChat})` : ''}
+        <button
+          type="button"
+          className="top-header-btn"
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+          onClick={onToggleChat}
+        >
+          <ChatIcon size={14} />
+          <span>Chat{unreadChat > 0 ? ` (${unreadChat})` : ''}</span>
         </button>
-        <button type="button" className="top-header-btn" onClick={onOpenThemes} title="Themes">
-          🎨
-        </button>
-        <button type="button" className="top-header-btn" onClick={onToggleMute} title="Toggle SFX">
-          {isMuted ? '🔇' : '🔊'}
+        <button
+          type="button"
+          className="top-header-btn"
+          style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+          onClick={onToggleMute}
+          title="Toggle SFX"
+          aria-label={isMuted ? 'Unmute sound' : 'Mute sound'}
+        >
+          {isMuted ? <VolumeOffIcon size={15} /> : <VolumeOnIcon size={15} />}
         </button>
         <button type="button" className="top-header-btn-leave" onClick={onLeaveRoom}>
           Leave
@@ -1070,60 +1524,65 @@ export const MonopolyTable: React.FC<MonopolyTableProps> = ({
         <button
           type="button"
           className="reset-camera-btn"
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
           onClick={() => {
             camRef.current.manual = false;
             setIsCameraManual(false);
             applyCameraVars(0, 0, baseScaleRef.current, '0.7s');
           }}
         >
-          📷 Reset Camera
+          <CameraIcon size={14} />
+          <span>Recenter</span>
         </button>
       )}
 
       {/* Trade Board Picker Banner */}
       {tradePickMode && tradeDraft && (
         <div className="floating-selector-banner gold">
-          <div className="fsb-title">
-            🗺️ PICK PROPERTIES ({tradePickMode === 'me' ? 'YOUR OFFER' : 'YOUR REQUEST'})
+          <div
+            className="fsb-title"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+          >
+            <MapPinIcon size={15} />
+            <span>Select ({tradePickMode === 'me' ? 'Offer' : 'Request'})</span>
           </div>
           <div className="fsb-desc">
-            Click highlighted properties on the board to toggle selection.
+            Click highlighted properties on the board to toggle.
           </div>
           <button
             type="button"
             className="btn-primary"
             onClick={() => setTradePickMode(null)}
           >
-            Done Selecting
+            Done
           </button>
         </div>
       )}
 
       {viewingIncomingBoard && room.activeTrade && (
         <div className="floating-selector-banner gold">
-          <div className="fsb-title">👁️ VIEWING PROPOSED TRADE</div>
+          <div
+            className="fsb-title"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+          >
+            <EyeIcon size={15} />
+            <span>Trade Preview</span>
+          </div>
           <div className="fsb-desc">
-            Green = Properties you receive · Red = Properties you give.
+            Green = Receive · Red = Give
           </div>
           <button
             type="button"
             className="btn-primary"
             onClick={() => setViewingIncomingBoard(false)}
           >
-            Back to Offer
+            Back
           </button>
         </div>
       )}
 
-      {/* Isolated Dice Modal */}
-      <DiceRollModal
-        rollId={rollId}
-        die1={dice[0]}
-        die2={dice[1]}
-        activePlayerColor={getPlayerColor(players, activePlayer?.id ?? null)}
-        activePlayerName={activePlayer?.name ?? 'Player'}
-        onAnimationChange={setIsDiceRolling}
-      />
+      {/* Non-blocking VFX Celebration Overlay */}
+      <GameVfxOverlay events={vfxEvents} />
 
       {/* Casino 3D Coin Modal */}
       <CasinoCoinModal
@@ -1181,6 +1640,7 @@ export const MonopolyTable: React.FC<MonopolyTableProps> = ({
         dice={dice}
         myPlayerId={myPlayerId}
         isMyTurn={isMyTurn}
+        ruleset={rules.ruleset}
         onClose={() => setSelectedDeedIndex(null)}
         onProposeTrade={(ownerId, idx) => openTradeWith(ownerId, idx)}
       />
@@ -1207,7 +1667,7 @@ export const MonopolyTable: React.FC<MonopolyTableProps> = ({
         phase={phase}
         ruleset={rules.ruleset}
         onClose={() => setDetailedPlayerId(null)}
-        onStartTrade={(targetId) => openTradeWith(targetId)}
+        onStartTrade={(targetId, initialTileIndex) => openTradeWith(targetId, initialTileIndex)}
       />
 
       {/* Trade Editor Modal */}
@@ -1268,11 +1728,13 @@ export const MonopolyTable: React.FC<MonopolyTableProps> = ({
       {room.activeTrade && room.activeTrade.senderId === myPlayerId && (
         <div className="modal-backdrop light">
           <div className="awaiting-trade-card">
-            <div className="awaiting-icon">⏳</div>
+            <div className="awaiting-icon">
+              <ClockIcon size={28} color="#f59e0b" />
+            </div>
             <h4>
               {room.activeTrade.status === 'countering'
-                ? 'Opponent Countering!'
-                : 'Trade Offer Sent!'}
+                ? 'Countering'
+                : 'Offer Sent'}
             </h4>
             <p>
               Waiting for{' '}
@@ -1286,7 +1748,7 @@ export const MonopolyTable: React.FC<MonopolyTableProps> = ({
               className="btn-secondary"
               onClick={() => onAction('trade-cancel')}
             >
-              Cancel Offer
+              Cancel
             </button>
           </div>
         </div>
@@ -1294,8 +1756,14 @@ export const MonopolyTable: React.FC<MonopolyTableProps> = ({
 
       {/* Trade Rejected Toast */}
       {tradeRejectedName && (
-        <div className="floating-toast error">
-          ❌ <strong>{tradeRejectedName}</strong> declined your trade offer.
+        <div
+          className="floating-toast error"
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+        >
+          <CloseIcon size={14} />
+          <span>
+            <strong>{tradeRejectedName}</strong> declined.
+          </span>
         </div>
       )}
     </div>

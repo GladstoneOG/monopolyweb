@@ -3,6 +3,19 @@ import React, { useState } from 'react';
 import type { AvatarConfig, Ruleset } from '../../engine/types';
 import type { LobbySummary } from '../../net/roomSession';
 import { AvatarCreator } from '../shared/AvatarCreator';
+import {
+  AlertIcon,
+  ClockIcon,
+  GlobeIcon,
+  HomeIcon,
+  LockIcon,
+  RefreshIcon,
+  SparklesIcon,
+  TopHatIcon,
+  UsersIcon,
+  VolumeOffIcon,
+  VolumeOnIcon,
+} from '../shared/GameIcons';
 
 interface MenuScreenProps {
   playerName: string;
@@ -13,7 +26,6 @@ interface MenuScreenProps {
   onRulesetChange: (ruleset: Ruleset) => void;
   isMuted: boolean;
   onToggleMute: () => void;
-  onOpenThemes: () => void;
   lobbies: LobbySummary[];
   isLoadingLobbies: boolean;
   onRefreshLobbies: () => void;
@@ -32,7 +44,6 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({
   onRulesetChange,
   isMuted,
   onToggleMute,
-  onOpenThemes,
   lobbies,
   isLoadingLobbies,
   onRefreshLobbies,
@@ -69,19 +80,41 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({
   return (
     <div className="menu-shell">
       <div className="menu-utility-bar">
-        <button type="button" className="btn-utility" onClick={onOpenThemes}>
-          🎨 Themes
-        </button>
         <button type="button" className="btn-utility" onClick={onToggleMute}>
-          {isMuted ? '🔇 SFX Off' : '🔊 SFX On'}
+          {isMuted ? (
+            <>
+              <VolumeOffIcon size={15} /> SFX Off
+            </>
+          ) : (
+            <>
+              <VolumeOnIcon size={15} /> SFX On
+            </>
+          )}
         </button>
       </div>
 
       <div className="menu-card">
         <div className="menu-header">
-          <div className="menu-title-plaque">MONOPOLY</div>
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              fontSize: '0.72rem',
+              fontWeight: 900,
+              letterSpacing: '1.6px',
+              textTransform: 'uppercase',
+              color: '#fbbf24',
+              marginBottom: 8,
+            }}
+          >
+            <GlobeIcon size={13} /> World Tour Edition
+          </div>
+          <div>
+            <div className="menu-title-plaque">MONOPOLY</div>
+          </div>
           <p className="menu-subtitle">
-            Classic &amp; <strong>Get Rich!</strong> — Host-and-Peer on Cloudflare Workers
+            <strong>Get Rich!</strong> Landmarks &amp; Classic Tabletop
           </p>
         </div>
 
@@ -91,10 +124,12 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({
             className={`mode-card ${selectedRuleset === 'Get Rich' ? 'active-getrich' : ''}`}
             onClick={() => onRulesetChange('Get Rich')}
           >
-            <div className="mode-card-title">✨ Get Rich! Mode</div>
+            <div className="mode-card-title">
+              <SparklesIcon size={16} /> Get Rich! World Tour
+            </div>
             <div className="mode-card-desc">
-              Instant builds, Power Bar dice, Airport &amp; Festival, Casino coin flip,
-              Angel &amp; Odd/Even cards, Force Acquisitions, Line &amp; Tourism instant wins.
+              City Landmarks, Power Bar dice, Airport, Festival, Casinos, 2× Takeovers, and 3
+              instant win paths.
             </div>
           </button>
           <button
@@ -102,31 +137,41 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({
             className={`mode-card ${selectedRuleset === 'Classic' ? 'active-classic' : ''}`}
             onClick={() => onRulesetChange('Classic')}
           >
-            <div className="mode-card-title">🎩 Classic Monopoly</div>
+            <div className="mode-card-title">
+              <TopHatIcon size={16} /> Classic Monopoly
+            </div>
             <div className="mode-card-desc">
-              Traditional color-set monopolies, even building, property auctions,
-              Income &amp; Luxury Taxes, Free Parking, and Go To Jail.
+              Color monopolies, even building to Hotels, live auctions, taxes, Free Parking, and
+              Jail.
             </div>
           </button>
         </div>
 
         <div className="menu-profile-section">
           <div className="name-input-group">
-            <label htmlFor="player-name-input">Tycoon Name</label>
+            <label htmlFor="player-name-input">Name</label>
             <input
               id="player-name-input"
               type="text"
               value={playerName}
               maxLength={18}
               onChange={(e) => onPlayerNameChange(e.target.value)}
-              placeholder="Enter your name"
+              placeholder="Enter name"
             />
           </div>
           <AvatarCreator config={avatar} onChange={onAvatarChange} />
         </div>
 
-        {errorMessage && <div className="menu-alert error">⚠️ {errorMessage}</div>}
-        {busyMessage && <div className="menu-alert info">⏳ {busyMessage}</div>}
+        {errorMessage && (
+          <div className="menu-alert error">
+            <AlertIcon size={15} /> {errorMessage}
+          </div>
+        )}
+        {busyMessage && (
+          <div className="menu-alert info">
+            <ClockIcon size={15} /> {busyMessage}
+          </div>
+        )}
 
         {/* Host Game + Optional Password */}
         <form className="host-game-bar" onSubmit={handleHostSubmit}>
@@ -135,7 +180,7 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({
             value={hostPassword}
             maxLength={24}
             onChange={(e) => setHostPassword(e.target.value)}
-            placeholder="Optional room password (leave blank for public)"
+            placeholder="Room password (optional)"
             aria-label="Optional room password"
             className="host-password-input"
           />
@@ -144,7 +189,7 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({
             className="btn-primary host-game-btn"
             disabled={Boolean(busyMessage)}
           >
-            🌐 Host Game
+            <GlobeIcon size={15} /> Host
           </button>
         </form>
 
@@ -152,7 +197,9 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({
         <div className="lobby-browser-section">
           <div className="lobby-browser-header">
             <div className="lobby-browser-title">
-              <span>🏠 Open Lobbies</span>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <HomeIcon size={15} /> Open Lobbies
+              </span>
               <span className="lobby-count-pill">{lobbies.length}</span>
             </div>
             <button
@@ -161,14 +208,14 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({
               disabled={isLoadingLobbies}
               onClick={onRefreshLobbies}
             >
-              {isLoadingLobbies ? '🔄 Refreshing...' : '↻ Refresh'}
+              <RefreshIcon size={14} /> {isLoadingLobbies ? 'Refreshing...' : 'Refresh'}
             </button>
           </div>
 
           <div className="lobby-browser-list">
             {lobbies.length === 0 ? (
               <div className="lobby-browser-empty">
-                No active lobbies right now — click <strong>Host Game</strong> above to create one (you can add bots inside the lobby)!
+                No open lobbies — click <strong>Host</strong> to create one.
               </div>
             ) : (
               lobbies.map((lobby) => {
@@ -183,19 +230,33 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({
                       <div className="lobby-row-info">
                         <div className="lobby-row-top">
                           <strong className="lobby-host-name">{lobby.hostName}&apos;s Room</strong>
-                          <span className={`lobby-rule-pill ${lobby.ruleset === 'Get Rich' ? 'getrich' : 'classic'}`}>
-                            {lobby.ruleset === 'Get Rich' ? '✨ Get Rich!' : '🎩 Classic'}
+                          <span
+                            className={`lobby-rule-pill ${
+                              lobby.ruleset === 'Get Rich' ? 'getrich' : 'classic'
+                            }`}
+                          >
+                            {lobby.ruleset === 'Get Rich' ? (
+                              <>
+                                <SparklesIcon size={12} /> Get Rich!
+                              </>
+                            ) : (
+                              <>
+                                <TopHatIcon size={12} /> Classic
+                              </>
+                            )}
                           </span>
                           {lobby.hasPassword && (
                             <span className="lobby-lock-pill" title="Password required">
-                              🔒 Private
+                              <LockIcon size={11} /> Private
                             </span>
                           )}
                         </div>
                         <div className="lobby-row-meta">
-                          <span>👥 {lobby.playerCount} / {lobby.maxPlayers}</span>
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                            <UsersIcon size={12} /> {lobby.playerCount} / {lobby.maxPlayers}
+                          </span>
                           <span className={`lobby-status-dot ${isInGame ? 'playing' : 'open'}`}>
-                            {isInGame ? '● In Game' : isFull ? '● Full' : '● Open'}
+                            {isInGame ? 'In Game' : isFull ? 'Full' : 'Open'}
                           </span>
                           <span className="lobby-code-subtle">#{lobby.code}</span>
                         </div>
@@ -207,13 +268,17 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({
                         disabled={!canJoin}
                         onClick={() => handleLobbyJoinClick(lobby)}
                       >
-                        {isInGame
-                          ? 'In Game'
-                          : isFull
-                          ? 'Full'
-                          : lobby.hasPassword
-                          ? '🔒 Join'
-                          : 'Join'}
+                        {isInGame ? (
+                          'In Game'
+                        ) : isFull ? (
+                          'Full'
+                        ) : lobby.hasPassword ? (
+                          <>
+                            <LockIcon size={13} /> Join
+                          </>
+                        ) : (
+                          'Join'
+                        )}
                       </button>
                     </div>
 
@@ -231,7 +296,7 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({
                           autoFocus
                           value={joinPassword}
                           onChange={(e) => setJoinPassword(e.target.value)}
-                          placeholder="Enter room password..."
+                          placeholder="Password..."
                         />
                         <button
                           type="submit"

@@ -7,7 +7,14 @@ import {
 } from './boardData';
 import { buildDeck, CHANCE_CARDS, CHEST_CARDS } from './cardsData';
 import { applyDevCommand } from './devCommands';
-import { calculateForceAcquireWorth, calculateTileRent, ownsMonopoly } from './rent';
+import {
+  calculateForceAcquireWorth,
+  calculateTileRent,
+  getGetRichRentMultiplier,
+  getLandmarkLevel,
+  getMaxRegularBuildings,
+  ownsMonopoly,
+} from './rent';
 import {
   detectGetRichSpecialWin,
   refreshAllNetWorths,
@@ -40,10 +47,12 @@ export const BOT_NAMES: readonly string[] = [
 ];
 
 export const BOT_AVATARS: readonly AvatarConfig[] = [
-  { skinColor: '#FFDBAC', hairStyle: 'spiky', hairColor: '#1A1A1A', expression: 'cool', clothesColor: '#2F855A' },
-  { skinColor: '#F1C27D', hairStyle: 'bob', hairColor: '#E5C158', expression: 'smile', clothesColor: '#6B46C1' },
-  { skinColor: '#E0AC69', hairStyle: 'short', hairColor: '#B83B1D', expression: 'excited', clothesColor: '#C53030' },
-  { skinColor: '#C68642', hairStyle: 'cap', hairColor: '#1D72B8', expression: 'wink', clothesColor: '#2B6CB0' },
+  { skinColor: '#FFDBAC', hairStyle: 'spiky', hairColor: '#1A1A1A', expression: 'cool', clothesColor: '#2F855A', outfitStyle: 'blazer', accessory: 'aviators', bgStyle: 'emerald' },
+  { skinColor: '#F1C27D', hairStyle: 'twintails', hairColor: '#E5C158', expression: 'starry', clothesColor: '#6B46C1', outfitStyle: 'gala', accessory: 'crown', bgStyle: 'royal' },
+  { skinColor: '#E0AC69', hairStyle: 'pompadour', hairColor: '#B83B1D', expression: 'confident', clothesColor: '#C53030', outfitStyle: 'suit', accessory: 'monocle', bgStyle: 'sunset' },
+  { skinColor: '#C68642', hairStyle: 'cap', hairColor: '#1D72B8', expression: 'wink', clothesColor: '#2B6CB0', outfitStyle: 'hoodie', accessory: 'headphones', bgStyle: 'sky' },
+  { skinColor: '#FFF0DB', hairStyle: 'ponytail', hairColor: '#EC4899', expression: 'excited', clothesColor: '#D69E2E', outfitStyle: 'resort', accessory: 'none', bgStyle: 'gold' },
+  { skinColor: '#8D5524', hairStyle: 'curly', hairColor: '#1A1A1A', expression: 'smirk', clothesColor: '#0F766E', outfitStyle: 'suit', accessory: 'tophat', bgStyle: 'coral' },
 ];
 
 export function cloneState(state: RoomState): RoomState {
@@ -129,7 +138,7 @@ export function createLobbyRoom(params: {
     activeTrade: null,
     pendingForceAcquire: null,
     pendingRent: null,
-    landedBuildMaxHouses: 4,
+    landedBuildMaxHouses: getMaxRegularBuildings(rules.ruleset),
     casinoState: null,
     lastActionDetail: null,
     winReason: null,
@@ -187,7 +196,7 @@ export function startGame(
   state.activeTrade = null;
   state.pendingForceAcquire = null;
   state.pendingRent = null;
-  state.landedBuildMaxHouses = 4;
+  state.landedBuildMaxHouses = getMaxRegularBuildings(state.rules.ruleset);
   state.casinoState = null;
   state.lastActionDetail = null;
   state.winReason = null;
@@ -197,10 +206,10 @@ export function startGame(
   state.pendingCasinoToken = null;
   state.turnIndex = 0;
 
-  const modeLabel = state.rules.ruleset === 'Get Rich' ? 'GET RICH!' : 'Classic Monopoly';
+  const modeLabel = state.rules.ruleset === 'Get Rich' ? 'Get Rich' : 'Classic Monopoly';
   events.push({
     type: 'system-chat',
-    text: `🎩 ${modeLabel} Game Started! Good luck tycoons! 🎲`,
+    text: `${modeLabel} started. Good luck!`,
   });
 
   return { state, changed: true, events };
@@ -274,7 +283,7 @@ function checkLastStandingWinner(state: RoomState, events: EngineEvent[]): boole
   if (active.length === 1) {
     const winner = active[0];
     const reason = 'Last Tycoon Standing';
-    addChat(events, `🏆 ${winner.name} is the last tycoon standing! Victory is theirs!`);
+    addChat(events, `${winner.name} is the last tycoon standing — victory!`);
     finalizeRankingsAndGameOver(state, winner.id, reason, events);
     return true;
   }
@@ -288,7 +297,7 @@ function checkSpecialWins(state: RoomState, events: EngineEvent[]): boolean {
   if (!winner) return false;
   addChat(
     events,
-    `🏆 ${winner.name} achieved an instant victory via ${match.reason}!`
+    `${winner.name} achieved an instant victory via ${match.reason}!`
   );
   finalizeRankingsAndGameOver(state, winner.id, match.reason, events);
   return true;
@@ -306,8 +315,8 @@ function checkTurnLimit(state: RoomState, events: EngineEvent[]): boolean {
   if (!winner) return false;
 
   const reason = `Turn Limit (${limit} Turns) — Highest Net Worth`;
-  addChat(events, `⏱️ Turn limit of ${limit} reached!`);
-  addChat(events, `🏆 ${winner.name} wins with a net worth of $${winner.netWorth}!`);
+  addChat(events, `Turn limit of ${limit} reached.`);
+  addChat(events, `${winner.name} wins with $${winner.netWorth} net worth!`);
   finalizeRankingsAndGameOver(state, winner.id, reason, events);
   return true;
 }
@@ -348,7 +357,7 @@ function setEndTurnPhase(state: RoomState, player: PlayerState, events: EngineEv
   if (player.doublesRolled && !player.bankrupt) {
     player.doublesRolled = false;
     state.phase = 'roll';
-    addChat(events, `🎲 Doubles! ${player.name} gets to roll again.`);
+    addChat(events, `Doubles! ${player.name} rolls again.`);
   } else {
     state.phase = 'end_turn';
   }
@@ -360,7 +369,7 @@ function sendPlayerToJail(state: RoomState, player: PlayerState, events: EngineE
   player.jailTurns = 0;
   player.rollCount = 0;
   player.doublesRolled = false; // Bug Fix #11
-  addChat(events, `👮 ${player.name} was sent directly to Jail!`);
+  addChat(events, `${player.name} was sent to Jail.`);
   setEndTurnPhase(state, player, events);
 }
 
@@ -397,7 +406,7 @@ function triggerPayment(
     state.phase = 'bankrupt_decision';
     addChat(
       events,
-      `🚨 ${player.name} is in debt! Needs to raise $${amount - player.money} to pay $${amount}.`
+      `${player.name} is in debt ($${amount - player.money} short of $${amount}).`
     );
   }
 }
@@ -412,8 +421,9 @@ function maybeTriggerForceAcquire(
   if (state.phase === 'bankrupt_decision') return;
 
   const tile = state.board[tileIndex];
-  // Only street properties can be force-acquired; Hotels (5), Railroads, Utilities are protected
-  if (!tile || tile.type !== 'property' || tile.houses >= 5) return;
+  const landmarkLvl = getLandmarkLevel(state.rules.ruleset);
+  // Only street properties below Landmark tier can be force-acquired; Landmarks, Railroads, Utilities are immune
+  if (!tile || tile.type !== 'property' || tile.houses >= landmarkLvl) return;
 
   const worth = calculateForceAcquireWorth(tile);
   if (player.money < worth) return;
@@ -467,7 +477,7 @@ function drawCard(
   state.currentCard = card;
   state.cardType = type;
   state.phase = 'card_drawn';
-  addChat(events, `✉️ ${player.name} drew a ${type.toUpperCase()} card: "${card.text}"`);
+  addChat(events, `${player.name} drew ${type.toUpperCase()}: "${card.text}"`);
 }
 
 function handleLandedAction(
@@ -483,17 +493,18 @@ function handleLandedAction(
 
   if (tile.type === 'go') {
     if (isGetRich) {
+      const landmarkLvl = getLandmarkLevel(state.rules.ruleset);
       const ownedProps = state.board.filter(
         (t) =>
           t.type === 'property' &&
           t.owner === player.id &&
-          t.houses < 5 &&
+          t.houses < landmarkLvl &&
           !t.mortgaged
       );
       if (ownedProps.length > 0) {
         addChat(
           events,
-          `🎯 ${player.name} landed exactly on GO and can build once on any owned property!`
+          `${player.name} landed on GO and can build on any owned property.`
         );
         state.phase = 'go_build_select';
         return;
@@ -509,9 +520,12 @@ function handleLandedAction(
       return;
     }
     if (tile.owner === player.id) {
-      if (isGetRich && tile.type === 'property' && !tile.mortgaged && tile.houses < 5) {
+      const maxReg = getMaxRegularBuildings(state.rules.ruleset);
+      const landmarkLvl = getLandmarkLevel(state.rules.ruleset);
+      if (isGetRich && tile.type === 'property' && !tile.mortgaged && tile.houses < landmarkLvl) {
         state.phase = 'landed_build';
-        state.landedBuildMaxHouses = tile.houses === 4 ? 5 : 4;
+        // Strict Get Rich rule: Landmark can ONLY be built if tile ALREADY had max regular buildings (3) when landed on
+        state.landedBuildMaxHouses = tile.houses >= maxReg ? landmarkLvl : maxReg;
       } else {
         setEndTurnPhase(state, player, events);
       }
@@ -532,10 +546,18 @@ function handleLandedAction(
       return;
     }
 
-    const rentAmount = calculateTileRent(tile, state.board, diceSum, chanceDoubleMultiplier);
+    const rentAmount = calculateTileRent(
+      tile,
+      state.board,
+      diceSum,
+      chanceDoubleMultiplier,
+      state.rules.ruleset
+    );
+    const mult = getGetRichRentMultiplier(tile, state.board, state.rules.ruleset);
+    const multSuffix = isGetRich && mult.total > 1 ? ` (×${mult.total})` : '';
     addChat(
       events,
-      `${player.name} landed on ${tile.name} and owes ${owner.name} $${rentAmount} rent.`
+      `${player.name} landed on ${tile.name} and owes ${owner.name} $${rentAmount}${multSuffix} rent.`
     );
 
     if (isGetRich && player.angelCards > 0) {
@@ -566,7 +588,7 @@ function handleLandedAction(
       };
       addChat(
         events,
-        `🎰 ${player.name} landed on Casino and must flip the coin!`
+        `${player.name} landed on Casino — flip the coin!`
       );
       return;
     }
@@ -588,18 +610,18 @@ function handleLandedAction(
       if (player.money >= 100) {
         addChat(
           events,
-          `✈️ ${player.name} landed on the Airport! Pay $100 to fly to any tile.`
+          `${player.name} landed on Airport ($100 to fly anywhere).`
         );
         state.phase = 'airport_selection';
       } else {
         addChat(
           events,
-          `✈️ ${player.name} landed on the Airport but cannot afford the $100 fare.`
+          `${player.name} landed on Airport but cannot afford $100.`
         );
         setEndTurnPhase(state, player, events);
       }
     } else {
-      addChat(events, `${player.name} relaxes at Free Parking!`);
+      addChat(events, `${player.name} relaxes at Free Parking.`);
       setEndTurnPhase(state, player, events);
     }
     return;
@@ -616,11 +638,11 @@ function handleLandedAction(
       if (ownedProps.length > 0) {
         addChat(
           events,
-          `🎉 ${player.name} landed on Festival! Choose a property to double its rent for 3 turns.`
+          `${player.name} landed on Festival! Pick a property for x2 rent (3 turns).`
         );
         state.phase = 'festival_selection';
       } else {
-        addChat(events, `🎉 ${player.name} landed on Festival! No properties to boost.`);
+        addChat(events, `${player.name} landed on Festival (no properties to boost).`);
         setEndTurnPhase(state, player, events);
       }
     } else {
@@ -746,7 +768,7 @@ function resolveCardAction(
         const sum = d1 + d2;
         state.dice = [d1, d2];
         state.rollId = makeToken(rng);
-        addChat(events, `🎲 Rolled ${d1} + ${d2} = ${sum} for 10x Tourist Spot rent.`);
+        addChat(events, `Rolled ${d1} + ${d2} = ${sum} for 10x Tourist Spot rent.`);
         handleLandedAction(state, player, sum, events, true, rng);
       } else {
         handleLandedAction(state, player, diceSum, events, true, rng);
@@ -774,7 +796,7 @@ function resolveCardAction(
           payoutPlayers: opponents.map((o) => ({ id: o.id, share })),
         };
         state.phase = 'bankrupt_decision';
-        addChat(events, `🚨 ${player.name} needs $${totalCost} to pay other players.`);
+        addChat(events, `${player.name} needs $${totalCost} to pay other players.`);
       }
       return;
     }
@@ -797,11 +819,12 @@ function resolveCardAction(
     }
 
     case 'repairs': {
+      const landmarkLvl = getLandmarkLevel(state.rules.ruleset);
       let housesCount = 0;
       let hotelsCount = 0;
       for (const t of state.board) {
         if (t.owner === player.id) {
-          if (t.houses === 5) hotelsCount += 1;
+          if (t.houses >= landmarkLvl) hotelsCount += 1;
           else housesCount += t.houses;
         }
       }
@@ -821,14 +844,14 @@ function resolveCardAction(
 
     case 'give_odd_even': {
       player.oddEvenCards = Math.min(player.oddEvenCards + 1, 1);
-      addChat(events, `🎯 ${player.name} received an Odd/Even Card!`);
+      addChat(events, `${player.name} received an Odd/Even Card.`);
       setEndTurnPhase(state, player, events);
       return;
     }
 
     case 'give_angel': {
       player.angelCards = Math.min(player.angelCards + 1, 1);
-      addChat(events, `😇 ${player.name} received an Angel Card!`);
+      addChat(events, `${player.name} received an Angel Card.`);
       setEndTurnPhase(state, player, events);
       return;
     }
@@ -896,7 +919,7 @@ function handleBankruptcyResolution(
   // Bug Fix #4: Capture remaining cash BEFORE zeroing player.money!
   const remainingCash = Math.max(0, player.money);
 
-  addChat(events, `💀 ${player.name} declared bankruptcy!`);
+  addChat(events, `${player.name} declared bankruptcy!`);
   player.bankrupt = true;
   player.money = 0;
   player.doublesRolled = false;
@@ -970,7 +993,7 @@ function startPropertyAuction(state: RoomState, tileIndex: number, events: Engin
     activeBidderIndex: 0,
   };
   const tile = state.board[tileIndex];
-  addChat(events, `🔨 Auction started for ${tile.name}! Minimum bid is $10.`);
+  addChat(events, `Auction started for ${tile.name} (min bid $10).`);
 }
 
 function resumeAfterAuction(state: RoomState, events: EngineEvent[]): void {
@@ -1018,7 +1041,7 @@ export function resolveScheduledEffect(
       if (isDoubles) {
         player.inJail = false;
         player.jailTurns = 0;
-        addChat(events, `🔓 Doubles rolled! ${player.name} is released from Jail!`);
+        addChat(events, `Doubles rolled! ${player.name} is out of Jail.`);
         const oldPos = player.position;
         player.position = (player.position + sum) % 40;
         if (player.position < oldPos) {
@@ -1032,7 +1055,7 @@ export function resolveScheduledEffect(
         if (player.jailTurns >= 3) {
           addChat(
             events,
-            `👮 3rd Jail turn completed. ${player.name} must pay $50 fine and move.`
+            `3rd Jail turn: ${player.name} pays $50 fine and moves.`
           );
           player.inJail = false;
           player.jailTurns = 0;
@@ -1059,7 +1082,7 @@ export function resolveScheduledEffect(
       if (player.rollCount >= 3) {
         addChat(
           events,
-          `👮 ${player.name} rolled doubles 3 times in a row and goes to Jail!`
+          `${player.name} rolled doubles 3 times and goes to Jail.`
         );
         sendPlayerToJail(state, player, events);
         return { state, changed: true, events };
@@ -1115,7 +1138,7 @@ export function resolveScheduledEffect(
         state.pendingCasinoToken = holdToken;
         addChat(
           events,
-          `🎰 JACKPOT! ${player.name} won Round 3 for $${state.casinoState.payout}!`
+          `JACKPOT! ${player.name} won Round 3 for $${state.casinoState.payout}!`
         );
         return {
           state,
@@ -1134,7 +1157,7 @@ export function resolveScheduledEffect(
       state.pendingCasinoToken = null;
       addChat(
         events,
-        `🏆 Coin landed on WIN! ${player.name} can collect $${state.casinoState.payout} or push their luck!`
+        `Coin: WIN! ${player.name} can collect $${state.casinoState.payout} or push.`
       );
       return { state, changed: true, events };
     } else {
@@ -1145,7 +1168,7 @@ export function resolveScheduledEffect(
       state.pendingCasinoToken = holdToken;
       addChat(
         events,
-        `💀 Coin landed on LOSE! ${player.name} loses $${state.casinoState.payout}!`
+        `Coin: LOSE! ${player.name} loses $${state.casinoState.payout}.`
       );
       return {
         state,
@@ -1179,7 +1202,7 @@ export function resolveScheduledEffect(
     if (casino.status === 'jackpot') {
       player.money += casino.payout;
       refreshAllNetWorths(state.players, state.board);
-      addChat(events, `💰 ${player.name} collected $${casino.payout} Casino Jackpot!`);
+      addChat(events, `${player.name} collected $${casino.payout} Casino Jackpot!`);
       setEndTurnPhase(state, player, events);
     } else {
       triggerPayment(state, player, null, casino.payout, events);
@@ -1322,7 +1345,7 @@ export function applyMonopolyAction(
             : null;
         if (oddEvenChoice) {
           player.oddEvenCards -= 1;
-          addChat(events, `🎯 ${player.name} activated Odd/Even Card (${oddEvenChoice.toUpperCase()})!`);
+          addChat(events, `${player.name} used Odd/Even Card (${oddEvenChoice.toUpperCase()}).`);
         }
 
         // Exact uniform draw from all valid (d1, d2) pairs — guaranteed valid in O(1)
@@ -1360,7 +1383,7 @@ export function applyMonopolyAction(
       const sum = d1 + d2;
       addChat(
         events,
-        `🎲 ${player.name} rolled ${d1} & ${d2} = ${sum}${d1 === d2 ? ' (DOUBLES!)' : ''}`
+        `${player.name} rolled ${d1} + ${d2} = ${sum}${d1 === d2 ? ' (Doubles)' : ''}.`
       );
 
       return {
@@ -1400,7 +1423,7 @@ export function applyMonopolyAction(
         mode: 'jail',
         token,
       };
-      addChat(events, `🎲 ${player.name} rolled for Jail release: ${d1} & ${d2}`);
+      addChat(events, `${player.name} rolled for Jail release: ${d1} + ${d2}.`);
 
       return {
         state,
@@ -1417,7 +1440,7 @@ export function applyMonopolyAction(
       player.money -= 50;
       player.inJail = false;
       player.jailTurns = 0;
-      addChat(events, `🔓 ${player.name} paid $50 to leave Jail.`);
+      addChat(events, `${player.name} paid $50 to leave Jail.`);
       refreshAllNetWorths(state.players, state.board);
       return { state, changed: true, events };
     }
@@ -1429,7 +1452,7 @@ export function applyMonopolyAction(
       player.getOutOfJailCards -= 1;
       player.inJail = false;
       player.jailTurns = 0;
-      addChat(events, `🔓 ${player.name} used a Get Out of Jail Free card.`);
+      addChat(events, `${player.name} used a Jail Free card.`);
       return { state, changed: true, events };
     }
 
@@ -1442,7 +1465,7 @@ export function applyMonopolyAction(
 
       player.money -= tile.price;
       tile.owner = player.id;
-      addChat(events, `🏠 ${player.name} bought ${tile.name} for $${tile.price}.`);
+      addChat(events, `${player.name} bought ${tile.name} for $${tile.price}.`);
       refreshAllNetWorths(state.players, state.board);
 
       if (checkSpecialWins(state, events)) {
@@ -1451,7 +1474,7 @@ export function applyMonopolyAction(
 
       if (isGetRich && tile.type === 'property') {
         state.phase = 'landed_build';
-        state.landedBuildMaxHouses = 4;
+        state.landedBuildMaxHouses = getMaxRegularBuildings(state.rules.ruleset);
       } else {
         setEndTurnPhase(state, player, events);
       }
@@ -1524,7 +1547,7 @@ export function applyMonopolyAction(
       player.money -= cost;
       tile.houses += 1;
       const label = tile.houses === 5 ? 'a Hotel' : 'a house';
-      addChat(events, `🧱 ${player.name} built ${label} on ${tile.name} for $${cost}.`);
+      addChat(events, `${player.name} built ${label} on ${tile.name} ($${cost}).`);
       refreshAllNetWorths(state.players, state.board);
       return { state, changed: true, events };
     }
@@ -1558,7 +1581,7 @@ export function applyMonopolyAction(
       const refund = Math.floor((tile.housePrice ?? 0) / 2);
       player.money += refund;
       tile.houses -= 1;
-      addChat(events, `🧱 ${player.name} sold a building on ${tile.name} for $${refund}.`);
+      addChat(events, `${player.name} sold a building on ${tile.name} for $${refund}.`);
       refreshAllNetWorths(state.players, state.board);
       trySettleActiveDebt(state, player, events, rng);
       return { state, changed: true, events };
@@ -1601,7 +1624,7 @@ export function applyMonopolyAction(
 
       tile.mortgaged = true;
       player.money += tile.mortgageValue;
-      addChat(events, `🏦 ${player.name} mortgaged ${tile.name} for $${tile.mortgageValue}.`);
+      addChat(events, `${player.name} mortgaged ${tile.name} for $${tile.mortgageValue}.`);
       refreshAllNetWorths(state.players, state.board);
       trySettleActiveDebt(state, player, events, rng);
       return { state, changed: true, events };
@@ -1620,7 +1643,7 @@ export function applyMonopolyAction(
       if (player.money < cost) return { state: prevState, changed: false, events: [] };
       player.money -= cost;
       tile.mortgaged = false;
-      addChat(events, `🏦 ${player.name} unmortgaged ${tile.name} for $${cost}.`);
+      addChat(events, `${player.name} unmortgaged ${tile.name} for $${cost}.`);
       refreshAllNetWorths(state.players, state.board);
       return { state, changed: true, events };
     }
@@ -1655,7 +1678,7 @@ export function applyMonopolyAction(
       state.lastActionDetail = { type: 'festival', tileIndex };
       addChat(
         events,
-        `🎉 ${player.name} hosted a Festival at ${fTile.name}! Rent doubled for 3 full turns.`
+        `${player.name} hosted a Festival at ${fTile.name} (x2 rent, 3 turns).`
       );
       setEndTurnPhase(state, player, events);
       return { state, changed: true, events };
@@ -1700,7 +1723,7 @@ export function applyMonopolyAction(
       }
       addChat(
         events,
-        `✈️ ${player.name} paid $100 and flew to ${getDisplayTileName(state.board[targetIndex], isGetRich)}.`
+        `${player.name} flew to ${getDisplayTileName(state.board[targetIndex], isGetRich)} ($100).`
       );
       refreshAllNetWorths(state.players, state.board);
 
@@ -1725,7 +1748,9 @@ export function applyMonopolyAction(
       const fa = state.pendingForceAcquire;
       if (fa.byId !== player.id) return { state: prevState, changed: false, events: [] };
       const faTile = state.board[fa.tileIndex];
-      if (!faTile || faTile.type !== 'property' || faTile.houses >= 5) {
+      const maxReg = getMaxRegularBuildings(state.rules.ruleset);
+      const landmarkLvl = getLandmarkLevel(state.rules.ruleset);
+      if (!faTile || faTile.type !== 'property' || faTile.houses >= landmarkLvl) {
         return { state: prevState, changed: false, events: [] };
       }
       const prevOwner = state.players.find((p) => p.id === faTile.owner);
@@ -1743,7 +1768,7 @@ export function applyMonopolyAction(
 
       addChat(
         events,
-        `💼 ${player.name} force-acquired ${faTile.name} from ${prevOwner.name} for $${fa.worth}!`
+        `${player.name} force-acquired ${faTile.name} from ${prevOwner.name} ($${fa.worth}).`
       );
       refreshAllNetWorths(state.players, state.board);
 
@@ -1752,7 +1777,8 @@ export function applyMonopolyAction(
       }
 
       state.phase = 'landed_build';
-      state.landedBuildMaxHouses = faTile.houses === 4 ? 5 : 4;
+      // Strict Get Rich rule: Landmark upgrade unlocked ONLY if acquired tile already had max regular buildings (3)
+      state.landedBuildMaxHouses = faTile.houses >= maxReg ? landmarkLvl : maxReg;
       return { state, changed: true, events };
     }
 
@@ -1772,10 +1798,18 @@ export function applyMonopolyAction(
       if (state.pendingRent.fromId !== player.id || player.angelCards <= 0) {
         return { state: prevState, changed: false, events: [] };
       }
+      const owner = state.players.find((p) => p.id === state.pendingRent!.toId);
       player.angelCards -= 1;
       state.pendingRent = null;
-      addChat(events, `😇 ${player.name} used an Angel Card to skip rent!`);
-      setEndTurnPhase(state, player, events);
+      state.lastActionDetail = { type: 'angel-rent', tileIndex: player.position };
+      addChat(events, `${player.name} used an Angel Card to waive rent.`);
+
+      if (owner) {
+        maybeTriggerForceAcquire(state, player, owner, player.position);
+      }
+      if (state.phase === 'use_angel_rent') {
+        setEndTurnPhase(state, player, events);
+      }
       return { state, changed: true, events };
     }
 
@@ -1811,9 +1845,10 @@ export function applyMonopolyAction(
 
       owner.angelCards -= 1;
       state.pendingForceAcquire = null;
+      state.lastActionDetail = { type: 'angel-defense', tileIndex: faTile.index };
       addChat(
         events,
-        `😇 ${owner.name} used an Angel Card to protect ${faTile.name} from force-acquisition!`
+        `${owner.name} used an Angel Card to block takeover of ${faTile.name}.`
       );
       setEndTurnPhase(state, player, events);
       return { state, changed: true, events };
@@ -1869,8 +1904,21 @@ export function applyMonopolyAction(
 
       player.money -= totalCost;
       lbTile.houses += count;
-      const buildName = lbTile.houses === 5 ? 'Hotel!' : `${lbTile.houses} house(s)`;
-      addChat(events, `🏗️ ${player.name} built on ${lbTile.name} (${buildName}) for $${totalCost}.`);
+      const landmarkLvl = getLandmarkLevel(state.rules.ruleset);
+      const isLandmark = lbTile.houses >= landmarkLvl;
+      if (isLandmark) {
+        state.lastActionDetail = { type: 'landmark', tileIndex };
+      }
+      const buildName = isLandmark
+        ? 'Landmark'
+        : isGetRich
+        ? lbTile.houses === 3
+          ? 'Hotel'
+          : lbTile.houses === 2
+          ? 'Building'
+          : 'Villa'
+        : `${lbTile.houses} building(s)`;
+      addChat(events, `${player.name} built ${buildName} on ${lbTile.name} ($${totalCost}).`);
       refreshAllNetWorths(state.players, state.board);
       return { state, changed: true, events };
     }
@@ -1889,12 +1937,13 @@ export function applyMonopolyAction(
       }
       const tileIndex = typeof payload === 'number' ? payload : -1;
       const tile = state.board[tileIndex];
+      const landmarkLvl = getLandmarkLevel(state.rules.ruleset);
       if (
         !tile ||
         tile.type !== 'property' ||
         tile.owner !== player.id ||
         tile.mortgaged ||
-        tile.houses >= 5
+        tile.houses >= landmarkLvl
       ) {
         return { state: prevState, changed: false, events: [] };
       }
@@ -1903,10 +1952,14 @@ export function applyMonopolyAction(
 
       player.money -= cost;
       tile.houses += 1;
-      const label = tile.houses === 5 ? 'Hotel' : 'house';
+      const isLandmark = tile.houses >= landmarkLvl;
+      if (isLandmark) {
+        state.lastActionDetail = { type: 'landmark', tileIndex };
+      }
+      const label = isLandmark ? 'Landmark' : 'building';
       addChat(
         events,
-        `🧱 ${player.name} built a ${label} on ${tile.name} via GO landing bonus for $${cost}.`
+        `${player.name} built a ${label} on ${tile.name} via GO bonus ($${cost}).`
       );
       refreshAllNetWorths(state.players, state.board);
       setEndTurnPhase(state, player, events);
@@ -1933,7 +1986,7 @@ export function applyMonopolyAction(
       state.casinoState.status = 'flipping';
       state.casinoState.result = rng.next() >= 0.5 ? 'win' : 'lose';
       state.pendingCasinoToken = token;
-      addChat(events, `🎰 Coin is in the air...`);
+      addChat(events, `Coin flip in the air...`);
       return {
         state,
         changed: true,
@@ -1954,7 +2007,7 @@ export function applyMonopolyAction(
       player.money += winnings;
       state.casinoState = null;
       state.pendingCasinoToken = null;
-      addChat(events, `💰 ${player.name} collected $${winnings} Casino winnings!`);
+      addChat(events, `${player.name} collected $${winnings} Casino winnings.`);
       refreshAllNetWorths(state.players, state.board);
       setEndTurnPhase(state, player, events);
       return { state, changed: true, events };
@@ -1982,7 +2035,7 @@ export function applyMonopolyAction(
 
       addChat(
         events,
-        `🎲 ${player.name} pushes their luck to Round ${nextRound} for $${nextPayout}!`
+        `${player.name} pushed to Round ${nextRound} ($${nextPayout}).`
       );
       return {
         state,
@@ -2021,7 +2074,7 @@ export function applyMonopolyAction(
         if (tile) {
           bidder.money -= bid;
           tile.owner = bidder.id;
-          addChat(events, `🏆 ${bidder.name} won the auction for ${tile.name} ($${bid})!`);
+          addChat(events, `${bidder.name} won the auction for ${tile.name} ($${bid}).`);
           refreshAllNetWorths(state.players, state.board);
           if (checkSpecialWins(state, events)) {
             state.auctionState = null;
@@ -2034,7 +2087,7 @@ export function applyMonopolyAction(
         state.auctionState.highestBidder = bidder.id;
         state.auctionState.activeBidderIndex =
           (state.auctionState.activeBidderIndex + 1) % state.auctionState.bidders.length;
-        addChat(events, `💰 ${bidder.name} bid $${bid}.`);
+        addChat(events, `${bidder.name} bid $${bid}.`);
       }
       return { state, changed: true, events };
     }
@@ -2051,7 +2104,7 @@ export function applyMonopolyAction(
       const bidder = state.players.find((p) => p.id === activeBidderId);
       if (!bidder) return { state: prevState, changed: false, events: [] };
 
-      addChat(events, `❌ ${bidder.name} folded in the auction.`);
+      addChat(events, `${bidder.name} folded in the auction.`);
       state.auctionState.bidders = state.auctionState.bidders.filter(
         (id) => id !== activeBidderId
       );
@@ -2076,7 +2129,7 @@ export function applyMonopolyAction(
             tile.owner = winnerId;
             addChat(
               events,
-              `🏆 ${winner.name} won the auction for ${tile.name} ($${state.auctionState.highestBid})!`
+              `${winner.name} won the auction for ${tile.name} ($${state.auctionState.highestBid}).`
             );
             refreshAllNetWorths(state.players, state.board);
             if (checkSpecialWins(state, events)) {
@@ -2188,8 +2241,8 @@ export function applyMonopolyAction(
       addChat(
         events,
         isCounteringReceiver
-          ? `🔄 ${sender.name} sent a counter-offer to ${receiver.name}.`
-          : `🤝 ${sender.name} proposed a trade to ${receiver.name}.`
+          ? `${sender.name} sent a counter-offer to ${receiver.name}.`
+          : `${sender.name} proposed a trade to ${receiver.name}.`
       );
       return { state, changed: true, events };
     }
@@ -2221,7 +2274,7 @@ export function applyMonopolyAction(
 
       if (!validMoney || !validJail || !validProps) {
         state.activeTrade = null;
-        addChat(events, `❌ Trade failed: assets changed before acceptance.`);
+        addChat(events, `Trade failed: assets changed.`);
         return { state, changed: true, events };
       }
 
@@ -2244,7 +2297,7 @@ export function applyMonopolyAction(
       refreshAllNetWorths(state.players, state.board);
       addChat(
         events,
-        `🤝 Trade accepted! Assets exchanged between ${sender.name} and ${receiver.name}.`
+        `Trade accepted between ${sender.name} and ${receiver.name}.`
       );
 
       checkSpecialWins(state, events);
@@ -2260,7 +2313,7 @@ export function applyMonopolyAction(
       if (!authorized) return { state: prevState, changed: false, events: [] };
 
       const receiver = state.players.find((p) => p.id === trade.receiverId);
-      addChat(events, `❌ Trade offer declined by ${receiver?.name ?? 'opponent'}.`);
+      addChat(events, `${receiver?.name ?? 'Opponent'} declined the trade.`);
       events.push({
         type: 'trade-rejected',
         targetPlayerId: trade.senderId,
@@ -2282,7 +2335,7 @@ export function applyMonopolyAction(
       const sender = state.players.find((p) => p.id === state.activeTrade!.senderId);
       addChat(
         events,
-        `🔄 ${receiver?.name ?? 'Opponent'} is preparing a counter-offer to ${sender?.name ?? 'player'}.`
+        `${receiver?.name ?? 'Opponent'} is preparing a counter-offer to ${sender?.name ?? 'player'}.`
       );
       return { state, changed: true, events };
     }

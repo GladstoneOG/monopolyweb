@@ -93,9 +93,13 @@ export function computeAnimationHoldMs(prev: RoomState, next: RoomState): number
     }
   }
 
-  // 2. Chance / Community Chest card fly-in (triggers after landing settle)
-  if (next.phase === 'card_drawn' && prev.phase !== 'card_drawn') {
-    holdMs = Math.max(holdMs + 750, 1300);
+  // 2. Chance / Community Chest card fly-in + full 3-second readable hold
+  if (
+    next.phase === 'card_drawn' &&
+    (prev.phase !== 'card_drawn' || next.currentCard?.id !== prev.currentCard?.id)
+  ) {
+    const movementWait = Math.min(holdMs, MAX_ANIMATION_HOLD_MS);
+    return movementWait + 650 + 3000;
   }
 
   // 3. Cash transfer / property purchase / turn handoff visual beat
@@ -316,7 +320,7 @@ export class HostController {
       })
     );
     this.commitState(next);
-    this.emitSystemChat(`🤖 ${botName} joined the table.`);
+    this.emitSystemChat(`${botName} joined.`);
   }
 
   public removeBot(botId: string): void {

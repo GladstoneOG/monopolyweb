@@ -1,6 +1,12 @@
 // src/components/modals/BuildManagerModal.tsx
 import React, { useMemo } from 'react';
-import { ownsMonopoly } from '../../engine/rent';
+import {
+  calculateTileRent,
+  getGetRichRentMultiplier,
+  getLandmarkLevel,
+  isLandmarkTier,
+  ownsMonopoly,
+} from '../../engine/rent';
 import type {
   MonopolyActionType,
   PlayerState,
@@ -8,6 +14,15 @@ import type {
   TileState,
 } from '../../engine/types';
 import { sfx } from '../../utils/audio';
+import { getLandmarkName } from '../board/CityLandmarks';
+import {
+  BanknoteIcon,
+  BuildingIcon,
+  CloseIcon,
+  CoinsIcon,
+  CrownIcon,
+  UnlockIcon,
+} from '../shared/GameIcons';
 
 interface BuildManagerModalProps {
   isOpen: boolean;
@@ -17,6 +32,23 @@ interface BuildManagerModalProps {
   ruleset: Ruleset;
   onAction: (action: MonopolyActionType, payload?: unknown) => void;
   onClose: () => void;
+}
+
+function getBuildStatusLabel(tile: TileState, ruleset: Ruleset): string {
+  if (tile.mortgaged) return 'Mortgaged';
+  if (tile.type !== 'property') return 'Owned';
+  if (isLandmarkTier(tile.houses, ruleset)) {
+    return ruleset === 'Get Rich'
+      ? `${getLandmarkName(tile.index)} Landmark`
+      : 'Hotel';
+  }
+  if (tile.houses === 0) return 'Vacant';
+  if (ruleset === 'Get Rich') {
+    if (tile.houses === 1) return 'Villa (1/3)';
+    if (tile.houses === 2) return 'Building (2/3)';
+    return 'Hotel (3/3)';
+  }
+  return `${tile.houses} House${tile.houses > 1 ? 's' : ''}`;
 }
 
 export const BuildManagerModal: React.FC<BuildManagerModalProps> = React.memo(
@@ -47,22 +79,31 @@ export const BuildManagerModal: React.FC<BuildManagerModalProps> = React.memo(
     if (!isOpen || !me) return null;
 
     const isGetRich = ruleset === 'Get Rich';
+    const landmarkLevel = getLandmarkLevel(ruleset);
 
     return (
       <div className="modal-backdrop" onClick={onClose}>
         <div className="build-manager-modal" onClick={(e) => e.stopPropagation()}>
-          <div className="modal-top-bar">
-            <h3>🏘️ Property Portfolio &amp; Build Manager</h3>
+          <div
+            className="modal-top-bar"
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              marginBottom: 12,
+            }}
+          >
+            <h3 style={{ margin: 0, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <BuildingIcon size={18} /> Properties
+            </h3>
             <button type="button" className="icon-close-btn small" onClick={onClose}>
-              ✕
+              <CloseIcon size={14} />
             </button>
           </div>
 
           <div className="monopoly-build-sections-container">
             {grouped.length === 0 ? (
-              <div className="build-empty-state">
-                No owned properties yet. Buy land when you land on it!
-              </div>
+              <div className="build-empty-state">No properties owned yet.</div>
             ) : (
               grouped.map(([groupKey, list]) => {
                 const isColor = groupKey !== 'railroad' && groupKey !== 'utility';
@@ -78,7 +119,11 @@ export const BuildManagerModal: React.FC<BuildManagerModalProps> = React.memo(
                       <span className="build-group-title">
                         {isColor ? `${groupKey} Group` : `${groupKey}s`}
                       </span>
-                      {isMono && <span className="build-group-badge">👑 Monopoly</span>}
+                      {isMono && (
+                        <span className="build-group-badge">
+                          <CrownIcon size={12} /> Monopoly
+                        </span>
+                      )}
                     </div>
 
                     <div className="build-properties-list">
@@ -86,6 +131,9 @@ export const BuildManagerModal: React.FC<BuildManagerModalProps> = React.memo(
                         const isProp = tile.type === 'property';
                         const unmortgageCost = Math.floor((tile.mortgageValue ?? 0) * 1.1);
                         const sellRefund = Math.floor((tile.housePrice ?? 0) / 2);
+                        const currentRent = calculateTileRent(tile, board, 7, false, ruleset);
+                        const statusLabel = getBuildStatusLabel(tile, ruleset);
+                        const mult = getGetRichRentMultiplier(tile, board, ruleset);
 
                         return (
                           <div
@@ -97,13 +145,11 @@ export const BuildManagerModal: React.FC<BuildManagerModalProps> = React.memo(
                             <div className="build-prop-info">
                               <span className="build-prop-name">{tile.name}</span>
                               <span className="build-prop-status">
-                                {tile.mortgaged
-                                  ? 'Mortgaged'
-                                  : tile.houses === 5
-                                  ? '🏨 Hotel'
-                                  : tile.houses === 0
-                                  ? 'Vacant Land'
-                                  : `🏠 ${tile.houses} House${tile.houses > 1 ? 's' : ''}`}
+                                {statusLabel}
+                                {!tile.mortgaged &&
+                                  ` · Rent $${currentRent.toLocaleString()}${
+                                    mult.total > 1 ? ` (×${mult.total})` : ''
+                                  }`}
                               </span>
                             </div>
 
@@ -115,7 +161,7 @@ export const BuildManagerModal: React.FC<BuildManagerModalProps> = React.memo(
                                   disabled={
                                     !isMyTurn ||
                                     !isMono ||
-                                    tile.houses >= 5 ||
+                                    tile.houses >= landmarkLevel ||
                                     me.money < (tile.housePrice ?? 0)
                                   }
                                   onClick={() => {
@@ -123,7 +169,7 @@ export const BuildManagerModal: React.FC<BuildManagerModalProps> = React.memo(
                                     sfx.playUpgrade();
                                   }}
                                 >
-                                  🏗️ Build (${tile.housePrice})
+                                  <BuildingIcon size={13} /> Build (${tile.housePrice})
                                 </button>
                               )}
 
@@ -137,7 +183,7 @@ export const BuildManagerModal: React.FC<BuildManagerModalProps> = React.memo(
                                     sfx.playMoney();
                                   }}
                                 >
-                                  🏦 Unmortgage (${unmortgageCost})
+                                  <UnlockIcon size={13} /> Redeem (${unmortgageCost})
                                 </button>
                               ) : isProp && tile.houses > 0 ? (
                                 <button
@@ -149,7 +195,7 @@ export const BuildManagerModal: React.FC<BuildManagerModalProps> = React.memo(
                                     sfx.playMoney();
                                   }}
                                 >
-                                  📉 Sell (+${sellRefund})
+                                  <CoinsIcon size={13} /> Sell (+${sellRefund})
                                 </button>
                               ) : (
                                 <button
@@ -161,7 +207,7 @@ export const BuildManagerModal: React.FC<BuildManagerModalProps> = React.memo(
                                     sfx.playMoney();
                                   }}
                                 >
-                                  💰 Mortgage (+${tile.mortgageValue})
+                                  <BanknoteIcon size={13} /> Mortgage (+${tile.mortgageValue})
                                 </button>
                               )}
                             </div>

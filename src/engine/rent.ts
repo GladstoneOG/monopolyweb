@@ -1,5 +1,17 @@
 // src/engine/rent.ts
-import type { PropertyColor, TileState } from './types';
+import type { PropertyColor, Ruleset, TileState } from './types';
+
+export function getMaxRegularBuildings(ruleset: Ruleset): number {
+  return ruleset === 'Get Rich' ? 3 : 4;
+}
+
+export function getLandmarkLevel(ruleset: Ruleset): number {
+  return ruleset === 'Get Rich' ? 4 : 5;
+}
+
+export function isLandmarkTier(houses: number, ruleset: Ruleset): boolean {
+  return houses >= getLandmarkLevel(ruleset);
+}
 
 export function countPropertiesInColor(board: readonly TileState[], color: PropertyColor): number {
   return board.filter((t) => t.type === 'property' && t.color === color).length;
@@ -36,13 +48,66 @@ export function getPropertyRentSchedule(tile: Pick<TileState, 'rent'>): {
   };
 }
 
+export interface RentMultiplierBreakdown {
+  total: number;
+  hasLandmark: boolean;
+  hasMonopoly: boolean;
+  hasFestival: boolean;
+}
+
+/**
+ * Computes the rent multiplier breakdown for a tile:
+ * - Get Rich property: Landmark (x2) x Color Monopoly (x2) x Festival (x2) = up to 8x.
+ * - Classic / non-property: Festival (x2) when active.
+ */
+export function getGetRichRentMultiplier(
+  tile: TileState,
+  board: readonly TileState[],
+  ruleset: Ruleset
+): RentMultiplierBreakdown {
+  if (!tile.owner || tile.mortgaged) {
+    return { total: 1, hasLandmark: false, hasMonopoly: false, hasFestival: false };
+  }
+
+  const hasFestival = tile.festivalTurns > 0;
+
+  if (ruleset === 'Get Rich' && tile.type === 'property') {
+    const hasLandmark = tile.houses >= 4;
+    const hasMonopoly = ownsMonopoly(board, tile.color, tile.owner);
+    const total = (hasLandmark ? 2 : 1) * (hasMonopoly ? 2 : 1) * (hasFestival ? 2 : 1);
+    return { total, hasLandmark, hasMonopoly, hasFestival };
+  }
+
+  return {
+    total: hasFestival ? 2 : 1,
+    hasLandmark: false,
+    hasMonopoly: false,
+    hasFestival,
+  };
+}
+
 export function calculateTileRent(
   tile: TileState,
   board: readonly TileState[],
   diceSum: number,
-  chanceDoubleMultiplier = false
+  chanceDoubleMultiplier = false,
+  ruleset: Ruleset = 'Classic'
 ): number {
   if (!tile.owner || tile.mortgaged) return 0;
+
+  if (ruleset === 'Get Rich' && tile.type === 'property' && tile.rent) {
+    const schedule = getPropertyRentSchedule(tile);
+    const tierBase =
+      tile.houses === 0
+        ? schedule.base
+        : tile.houses === 1
+        ? schedule.houses[0]
+        : tile.houses === 2
+        ? schedule.houses[1]
+        : schedule.houses[2];
+    const mult = getGetRichRentMultiplier(tile, board, ruleset);
+    return tierBase * mult.total;
+  }
 
   let base = 0;
 
@@ -73,6 +138,12 @@ export function calculateTileRent(
   return base;
 }
 
-export function calculateForceAcquireWorth(tile: TileState): number {
+/** 1x property + building construction value (for trade fairness & valuation). */
+export function calculatePropertyWorth(tile: TileState): number {
   return (tile.price ?? 0) + tile.houses * (tile.housePrice ?? 0);
+}
+
+/** Authentic LINE Let's Get Rich 2x buyout cost for Force Acquisition. */
+export function calculateForceAcquireWorth(tile: TileState): number {
+  return 2 * calculatePropertyWorth(tile);
 }

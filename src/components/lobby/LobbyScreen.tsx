@@ -3,6 +3,30 @@ import React, { useState } from 'react';
 import type { GameRules, RoomState, Ruleset } from '../../engine/types';
 import type { PeerLinkMode } from '../../net/protocol';
 import { AvatarSVG } from '../shared/AvatarCreator';
+import {
+  AlertIcon,
+  BotIcon,
+  CasinoChipIcon,
+  ChatIcon,
+  CheckIcon,
+  CloseIcon,
+  CloudIcon,
+  CopyIcon,
+  CrosshairIcon,
+  CrownIcon,
+  DicesIcon,
+  GlobeIcon,
+  HammerIcon,
+  LandmarkIcon,
+  PartyIcon,
+  PlaneIcon,
+  RefreshIcon,
+  ScaleIcon,
+  SparklesIcon,
+  TopHatIcon,
+  TrophyIcon,
+  ZapIcon,
+} from '../shared/GameIcons';
 
 interface LobbyScreenProps {
   room: RoomState;
@@ -19,23 +43,26 @@ interface LobbyScreenProps {
   onStartGame: () => void;
   onLeave: () => void;
   onToggleChat: () => void;
-  onOpenThemes: () => void;
   unreadChat: number;
   errorMessage: string | null;
 }
 
-function renderLinkBadge(mode: PeerLinkMode): { label: string; cls: string } {
+function renderLinkBadge(mode: PeerLinkMode): {
+  icon: React.ReactNode;
+  label: string;
+  cls: string;
+} {
   switch (mode) {
     case 'local':
-      return { label: '🤖 Offline Solo', cls: 'badge-local' };
+      return { icon: <BotIcon size={12} />, label: 'Offline Solo', cls: 'badge-local' };
     case 'p2p-webrtc':
-      return { label: '⚡ P2P Direct', cls: 'badge-p2p' };
+      return { icon: <ZapIcon size={12} />, label: 'P2P Direct', cls: 'badge-p2p' };
     case 'ws-relay':
-      return { label: '☁️ CF Relay', cls: 'badge-relay' };
+      return { icon: <CloudIcon size={12} />, label: 'CF Relay', cls: 'badge-relay' };
     case 'connecting':
-      return { label: '🔄 Connecting...', cls: 'badge-connecting' };
+      return { icon: <RefreshIcon size={12} />, label: 'Connecting', cls: 'badge-connecting' };
     default:
-      return { label: '⚠️ Disconnected', cls: 'badge-offline' };
+      return { icon: <AlertIcon size={12} />, label: 'Disconnected', cls: 'badge-offline' };
   }
 }
 
@@ -54,7 +81,6 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   onStartGame,
   onLeave,
   onToggleChat,
-  onOpenThemes,
   unreadChat,
   errorMessage,
 }) => {
@@ -80,25 +106,57 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
       <div className="lobby-card">
         <div className="lobby-header">
           <div>
-            <h1 className="lobby-title">
-              {room.rules.ruleset === 'Get Rich' ? '✨ GET RICH! Lobby' : '🎩 Classic Monopoly Lobby'}
+            <div
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                fontSize: '0.68rem',
+                fontWeight: 900,
+                letterSpacing: '1.4px',
+                textTransform: 'uppercase',
+                color: '#fbbf24',
+                marginBottom: 4,
+              }}
+            >
+              <GlobeIcon size={12} /> Match Staging
+            </div>
+            <h1 className="lobby-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              {room.rules.ruleset === 'Get Rich' ? (
+                <>
+                  <SparklesIcon size={20} /> Get Rich! World Tour
+                </>
+              ) : (
+                <>
+                  <TopHatIcon size={20} /> Classic Monopoly
+                </>
+              )}
             </h1>
             <div className="lobby-meta-row">
               {!isLocalOnly && (
                 <button type="button" className="lobby-code-badge" onClick={copyCode}>
-                  ROOM: <strong>{room.code}</strong> {copied ? '✓ Copied' : '📋'}
+                  ROOM: <strong>{room.code}</strong>{' '}
+                  {copied ? (
+                    <>
+                      <CheckIcon size={13} /> Copied
+                    </>
+                  ) : (
+                    <CopyIcon size={13} />
+                  )}
                 </button>
               )}
-              <span className={`conn-pill ${connBadge.cls}`}>{connBadge.label}</span>
+              <span
+                className={`conn-pill ${connBadge.cls}`}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+              >
+                {connBadge.icon} {connBadge.label}
+              </span>
             </div>
           </div>
 
           <div className="lobby-top-actions">
-            <button type="button" className="btn-utility" onClick={onOpenThemes}>
-              🎨 Themes
-            </button>
             <button type="button" className="btn-utility" onClick={onToggleChat}>
-              💬 Chat {unreadChat > 0 ? `(${unreadChat})` : ''}
+              <ChatIcon size={15} /> Chat {unreadChat > 0 ? `(${unreadChat})` : ''}
             </button>
             <button type="button" className="btn-secondary" onClick={onLeave}>
               Leave
@@ -106,13 +164,17 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           </div>
         </div>
 
-        {errorMessage && <div className="menu-alert error">⚠️ {errorMessage}</div>}
+        {errorMessage && (
+          <div className="menu-alert error">
+            <AlertIcon size={15} /> {errorMessage}
+          </div>
+        )}
 
         <div className="lobby-body-grid">
           {/* Players Roster */}
           <div className="lobby-section">
             <div className="lobby-section-header">
-              <h2>Players ({room.players.length} / 4)</h2>
+              <h2>Players ({room.players.length}/4)</h2>
               {isHost && room.players.length < 4 && (
                 <button type="button" className="btn-add-bot" onClick={onAddBot}>
                   + Add Bot
@@ -130,26 +192,46 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                     className={`lobby-player-card ${p.isHost ? 'host-border' : ''}`}
                     style={{ borderLeft: `5px solid ${slotColors[idx % 4]}` }}
                   >
-                    <AvatarSVG config={p.avatar} size={44} />
+                    <AvatarSVG config={p.avatar} size={46} />
                     <div className="lobby-player-info">
                       <div className="lobby-player-name">
                         {p.name} {p.id === myPlayerId ? '(You)' : ''}
                       </div>
                       <div className="lobby-player-tags">
-                        {p.isHost && <span className="player-tag host">👑 Host</span>}
-                        {p.isBot && <span className="player-tag bot">🤖 Bot</span>}
+                        {p.isHost && (
+                          <span className="player-tag host">
+                            <CrownIcon size={11} /> Host
+                          </span>
+                        )}
+                        {p.isBot && (
+                          <span className="player-tag bot">
+                            <BotIcon size={11} /> Bot
+                          </span>
+                        )}
                         {!p.isHost && !p.isBot && (
                           <span className={`player-tag ${p.isReady ? 'ready' : 'waiting'}`}>
-                            {p.isReady ? '✓ Ready' : 'Waiting...'}
+                            {p.isReady ? (
+                              <>
+                                <CheckIcon size={11} /> Ready
+                              </>
+                            ) : (
+                              'Waiting'
+                            )}
                           </span>
                         )}
                         {pMode && (
                           <span className="player-tag link">
-                            {pMode === 'p2p-webrtc'
-                              ? '⚡ P2P'
-                              : pMode === 'ws-relay'
-                              ? '☁️ Relay'
-                              : '🔄'}
+                            {pMode === 'p2p-webrtc' ? (
+                              <>
+                                <ZapIcon size={11} /> P2P
+                              </>
+                            ) : pMode === 'ws-relay' ? (
+                              <>
+                                <CloudIcon size={11} /> Relay
+                              </>
+                            ) : (
+                              <RefreshIcon size={11} />
+                            )}
                           </span>
                         )}
                       </div>
@@ -162,7 +244,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                         onClick={() => (p.isBot ? onRemoveBot(p.id) : onKickPlayer(p.id))}
                         title={p.isBot ? 'Remove Bot' : 'Kick Player'}
                       >
-                        ✕
+                        <CloseIcon size={13} />
                       </button>
                     )}
                   </div>
@@ -171,7 +253,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
 
               {Array.from({ length: Math.max(0, 4 - room.players.length) }).map((_, i) => (
                 <div key={`empty_${i}`} className="lobby-player-card empty-slot">
-                  <span>Open Seat — share room code or add a bot</span>
+                  <span>Open Seat — invite or add bot</span>
                 </div>
               ))}
             </div>
@@ -180,7 +262,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           {/* Match Rules */}
           <div className="lobby-section">
             <div className="lobby-section-header">
-              <h2>Match Settings</h2>
+              <h2>Settings</h2>
             </div>
 
             <div className="settings-list">
@@ -191,7 +273,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                     value={room.rules.ruleset}
                     onChange={(e) => onUpdateRules({ ruleset: e.target.value as Ruleset })}
                   >
-                    <option value="Get Rich">Get Rich! (Special Rules)</option>
+                    <option value="Get Rich">Get Rich! World Tour</option>
                     <option value="Classic">Classic Monopoly</option>
                   </select>
                 ) : (
@@ -243,18 +325,44 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             <div className="rules-summary-box">
               {room.rules.ruleset === 'Get Rich' ? (
                 <ul>
-                  <li>🏗️ Build up to 4 houses instantly on landing; land again for a Hotel.</li>
-                  <li>✈️ <strong>Tile 20 = Airport</strong> ($100 fly anywhere) · 🎉 <strong>Tile 30 = Festival</strong> (x2 rent for 3 full turns).</li>
-                  <li>🎰 <strong>Casinos</strong> replace taxes (3-round 3D coin flip: $200 / $400 / $800).</li>
-                  <li>🎯 <strong>Power Bar</strong> dice + Odd/Even &amp; Angel cards + Exact GO build bonus.</li>
-                  <li>🏆 Instant win via <strong>Tourism Win</strong> (all 6 rail/tourism) or <strong>Line Win</strong> (1 full side).</li>
+                  <li>
+                    <LandmarkIcon size={14} /> <strong>Tiers &amp; ×8 Rent:</strong> Villa, Building,
+                    Hotel, <strong>Landmark</strong> (×2), Monopoly (×2) &amp; Festival (×2) stack up to{' '}
+                    <strong>×8 rent</strong>.
+                  </li>
+                  <li>
+                    <ZapIcon size={14} /> <strong>2× Takeover:</strong> Buy rival properties
+                    (Landmarks are immune).
+                  </li>
+                  <li>
+                    <PlaneIcon size={14} /> <strong>Airport</strong> ($100) ·{' '}
+                    <PartyIcon size={14} /> <strong>Festival</strong> (×2 rent) ·{' '}
+                    <CasinoChipIcon size={14} /> <strong>Casinos</strong>.
+                  </li>
+                  <li>
+                    <CrosshairIcon size={14} /> <strong>Power Bar</strong> dice, Odd/Even &amp;
+                    Angel cards, GO bonus.
+                  </li>
+                  <li>
+                    <TrophyIcon size={14} /> <strong>Instant Wins:</strong> Tourism (6), Full Line,
+                    or 3 Color Sets.
+                  </li>
                 </ul>
               ) : (
                 <ul>
-                  <li>🏘️ Own full color groups to double base rent and build evenly up to Hotels.</li>
-                  <li>🔨 Unbought properties go to live multi-player auction.</li>
-                  <li>⚖️ Trade cash, deeds, and Get Out of Jail Free cards on your turn.</li>
-                  <li>🏆 Bankrupt opponents or lead Net Worth when the turn limit ends.</li>
+                  <li>
+                    <LandmarkIcon size={14} /> Own full color sets to double rent and build to
+                    Hotels.
+                  </li>
+                  <li>
+                    <HammerIcon size={14} /> Unbought properties go to live auction.
+                  </li>
+                  <li>
+                    <ScaleIcon size={14} /> Trade cash, deeds, and Jail Free cards on your turn.
+                  </li>
+                  <li>
+                    <TrophyIcon size={14} /> Bankrupt rivals or lead Net Worth at turn limit.
+                  </li>
                 </ul>
               )}
             </div>
@@ -267,19 +375,31 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                   disabled={!canStart}
                   onClick={onStartGame}
                 >
-                  {room.players.length < 2
-                    ? 'Need 2+ Players to Start'
-                    : !allHumansReady
-                    ? 'Waiting for Players to Ready...'
-                    : '🎲 Start Game'}
+                  {room.players.length < 2 ? (
+                    'Need 2+ Players'
+                  ) : !allHumansReady ? (
+                    'Waiting for Ready'
+                  ) : (
+                    <>
+                      <DicesIcon size={16} /> Start
+                    </>
+                  )}
                 </button>
               ) : (
                 <button
                   type="button"
-                  className={me?.isReady ? 'btn-secondary lobby-start-btn' : 'btn-primary lobby-start-btn'}
+                  className={
+                    me?.isReady ? 'btn-secondary lobby-start-btn' : 'btn-primary lobby-start-btn'
+                  }
                   onClick={onToggleReady}
                 >
-                  {me?.isReady ? '✓ Ready (Click to Unready)' : '✋ Click When Ready'}
+                  {me?.isReady ? (
+                    <>
+                      <CheckIcon size={16} /> Ready
+                    </>
+                  ) : (
+                    'Ready Up'
+                  )}
                 </button>
               )}
             </div>

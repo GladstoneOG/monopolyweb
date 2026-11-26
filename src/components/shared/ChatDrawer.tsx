@@ -2,6 +2,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { ChatMessage } from '../../net/protocol';
 import { BUNDLED_STICKERS } from '../../utils/stickers';
+import { ChatIcon, ChatSystemIcon, CloseIcon, SmileIcon } from './GameIcons';
 
 interface ChatDrawerProps {
   isOpen: boolean;
@@ -43,9 +44,12 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
   return (
     <div className="chat-drawer-panel">
       <div className="chat-drawer-header">
-        <span>💬 Table Chat &amp; Log</span>
-        <button type="button" className="icon-close-btn small" onClick={onClose}>
-          ✕
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <ChatIcon size={15} />
+          <span>Chat</span>
+        </span>
+        <button type="button" className="icon-close-btn small" onClick={onClose} aria-label="Close">
+          <CloseIcon size={14} />
         </button>
       </div>
 
@@ -66,7 +70,19 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
             {m.type === 'sticker' && m.stickerUrl ? (
               <img src={m.stickerUrl} alt="Sticker" className="chat-sticker-img" loading="lazy" />
             ) : (
-              <div className="chat-msg-text">{m.text}</div>
+              <div className="chat-msg-text">
+                {m.system ? (
+                  <span
+                    className="chat-sys-row"
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                  >
+                    <ChatSystemIcon text={m.text} />
+                    <span>{m.text}</span>
+                  </span>
+                ) : (
+                  m.text
+                )}
+              </div>
             )}
           </div>
         ))}
@@ -97,9 +113,10 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
           type="button"
           className={`chat-sticker-toggle ${showStickers ? 'active' : ''}`}
           title="Stickers"
+          aria-label="Toggle stickers"
           onClick={() => setShowStickers((s) => !s)}
         >
-          🎭
+          <SmileIcon size={16} />
         </button>
         <input
           type="text"

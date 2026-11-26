@@ -1,5 +1,6 @@
 // src/components/hud/PowerBarRollButton.tsx
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { CrosshairIcon, DicesIcon, FlameIcon } from '../shared/GameIcons';
 
 interface PowerBarRollButtonProps {
   disabled: boolean;
@@ -9,7 +10,7 @@ interface PowerBarRollButtonProps {
 
 /**
  * High-FPS isolated Power Bar for Get Rich mode:
- * - Frame-rate independent using performance.now() delta time (~1.25s full sweep).
+ * - Frame-rate independent using performance.now() delta time (~0.74s full sweep).
  * - Updates fill bar DOM width directly via ref for 0 parent re-renders while holding.
  */
 export const PowerBarRollButton: React.FC<PowerBarRollButtonProps> = React.memo(
@@ -44,7 +45,6 @@ export const PowerBarRollButton: React.FC<PowerBarRollButtonProps> = React.memo(
         const dt = Math.min((now - lastTimeRef.current) / 1000, 0.08);
         lastTimeRef.current = now;
 
-        // 135% per second -> smooth ~0.74s sweep from 0 to 100
         let next = powerRef.current + dirRef.current * 135 * dt;
         if (next >= 100) {
           next = 100;
@@ -65,7 +65,6 @@ export const PowerBarRollButton: React.FC<PowerBarRollButtonProps> = React.memo(
               : 'linear-gradient(90deg, #ef4444, #dc2626)';
         }
 
-        // Throttle React label updates to ~20Hz while keeping bar at native 60/120/144Hz
         if (now - lastUiSync > 50) {
           lastUiSync = now;
           setDisplayPower(Math.round(next));
@@ -104,16 +103,24 @@ export const PowerBarRollButton: React.FC<PowerBarRollButtonProps> = React.memo(
 
     const rangeLabel =
       displayPower <= 33
-        ? 'Low: 2–4'
+        ? 'Low 2–4'
         : displayPower <= 66
-        ? 'Mid: 5–8'
-        : 'High: 9–12';
+        ? 'Mid 5–8'
+        : 'High 9–12';
+
+    const rangeColor =
+      displayPower <= 33 ? '#34d399' : displayPower <= 66 ? '#fbbf24' : '#f87171';
 
     return (
       <div className="power-roll-wrapper">
         {oddEvenCards > 0 && (
           <div className="odd-even-group">
-            <span className="odd-even-caption">ODD/EVEN CARD</span>
+            <span
+              className="odd-even-caption"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+            >
+              <CrosshairIcon size={12} /> Odd / Even ×{oddEvenCards}
+            </span>
             <div className="odd-even-btns">
               <button
                 type="button"
@@ -138,22 +145,44 @@ export const PowerBarRollButton: React.FC<PowerBarRollButtonProps> = React.memo(
             type="button"
             disabled={disabled}
             className={`btn-roll-red roll-glow-animation ${isPressing ? 'pressing' : ''}`}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 6,
+              letterSpacing: '0.4px',
+              boxShadow: isPressing
+                ? '0 0 22px rgba(251, 191, 36, 0.85)'
+                : undefined,
+            }}
             onPointerDown={handleStart}
             onPointerUp={handleRelease}
             onPointerCancel={handleRelease}
           >
-            {isPressing ? '🔥 RELEASE!' : '🎲 Hold to Roll'}
+            {isPressing ? (
+              <>
+                <FlameIcon size={16} />
+                <span>Release!</span>
+              </>
+            ) : (
+              <>
+                <DicesIcon size={16} />
+                <span>Hold to Roll</span>
+              </>
+            )}
           </button>
 
-          <div className="power-bar-track">
+          <div className="power-bar-track" style={{ width: 156, height: 10 }}>
             <div className="power-bar-ticks">
               <span style={{ left: '33%' }} />
               <span style={{ left: '66%' }} />
             </div>
             <div ref={fillRef} className="power-bar-fill" style={{ width: `${displayPower}%` }} />
           </div>
-          <div className="power-bar-label">
-            Power {displayPower}% ({rangeLabel})
+
+          <div className="power-bar-label" style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+            <span>Power {displayPower}%</span>
+            <span style={{ color: rangeColor, fontWeight: 900 }}>· {rangeLabel}</span>
           </div>
         </div>
       </div>

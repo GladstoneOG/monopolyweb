@@ -8,14 +8,14 @@ import {
 } from './net/roomSession';
 import type { ChatMessage, PeerLinkMode } from './net/protocol';
 import { sfx } from './utils/audio';
-import { applyMonopolyTheme, getSavedMonopolyThemeKey } from './utils/themeBridge';
 import { DEFAULT_AVATAR } from './components/shared/AvatarCreator';
 import { ChatDrawer } from './components/shared/ChatDrawer';
 import { DevConsoleModal } from './components/shared/DevConsoleModal';
-import { ThemeSelectorModal } from './components/shared/ThemeSelectorModal';
+import { AlertIcon, CrownIcon } from './components/shared/GameIcons';
 import { MenuScreen } from './components/menu/MenuScreen';
 import { LobbyScreen } from './components/lobby/LobbyScreen';
 import { MonopolyTable } from './components/board/MonopolyTable';
+import { WorldTourBackdrop } from './components/board/WorldTourBackdrop';
 
 const PROFILE_STORAGE_KEY = 'monopoly_web_profile';
 
@@ -52,13 +52,15 @@ export function App() {
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [unreadChat, setUnreadChat] = useState(0);
-  const [isThemeModalOpen, setIsThemeModalOpen] = useState(false);
   const [isDevConsoleOpen, setIsDevConsoleOpen] = useState(false);
   const [isMuted, setIsMuted] = useState(() => sfx.getMuted());
 
   const [busyMessage, setBusyMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toastMessage, setToastMessage] = useState<{
+    text: string;
+    kind: 'info' | 'warn' | 'crown';
+  } | null>(null);
   const [tradeRejectedName, setTradeRejectedName] = useState<string | null>(null);
 
   const sessionRef = useRef<RoomSession | null>(null);
@@ -66,7 +68,27 @@ export function App() {
   isChatOpenRef.current = isChatOpen;
 
   useEffect(() => {
-    applyMonopolyTheme(getSavedMonopolyThemeKey());
+    try {
+      localStorage.removeItem('monopoly_web_theme');
+    } catch {
+      // ignore
+    }
+    const root = document.documentElement;
+    [
+      '--tabletop-bg',
+      '--accent-primary',
+      '--accent-gold',
+      '--menu-bg',
+      '--panel-bg',
+      '--panel-border',
+      '--surface-bg',
+      '--surface-elevated',
+      '--surface-border',
+      '--input-bg',
+      '--input-border',
+      '--ui-text',
+      '--ui-muted',
+    ].forEach((prop) => root.style.removeProperty(prop));
   }, []);
 
   useEffect(() => {
@@ -111,12 +133,15 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isHost, room?.gameState]);
 
-  const showToast = useCallback((msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => {
-      setToastMessage((curr) => (curr === msg ? null : curr));
-    }, 3200);
-  }, []);
+  const showToast = useCallback(
+    (text: string, kind: 'info' | 'warn' | 'crown' = 'info') => {
+      setToastMessage({ text, kind });
+      setTimeout(() => {
+        setToastMessage((curr) => (curr?.text === text ? null : curr));
+      }, 3200);
+    },
+    []
+  );
 
   const ensureSession = useCallback((): RoomSession => {
     if (sessionRef.current) return sessionRef.current;
@@ -142,7 +167,7 @@ export function App() {
       },
       onError: (msg) => {
         setErrorMessage(msg);
-        showToast(`⚠️ ${msg}`);
+        showToast(msg, 'warn');
       },
       onTradeRejected: (receiverName) => {
         setTradeRejectedName(receiverName);
@@ -155,7 +180,7 @@ export function App() {
         setErrorMessage(reason);
       },
       onHostMigrated: (newHostName) => {
-        showToast(`👑 Host migrated to ${newHostName}!`);
+        showToast(`Host migrated to ${newHostName}.`, 'crown');
       },
     });
 
@@ -247,6 +272,8 @@ export function App() {
 
   return (
     <div className="app-root">
+      {(!room || room.gameState === 'lobby') && <WorldTourBackdrop variant="menu" />}
+
       {!room && (
         <MenuScreen
           playerName={playerName}
@@ -257,7 +284,6 @@ export function App() {
           onRulesetChange={setSelectedRuleset}
           isMuted={isMuted}
           onToggleMute={toggleMute}
-          onOpenThemes={() => setIsThemeModalOpen(true)}
           lobbies={lobbies}
           isLoadingLobbies={isLoadingLobbies}
           onRefreshLobbies={() => void refreshLobbies()}
@@ -284,7 +310,6 @@ export function App() {
           onStartGame={() => sessionRef.current?.startGame()}
           onLeave={handleLeave}
           onToggleChat={toggleChat}
-          onOpenThemes={() => setIsThemeModalOpen(true)}
           unreadChat={unreadChat}
           errorMessage={errorMessage}
         />
@@ -300,7 +325,6 @@ export function App() {
           tradeRejectedName={tradeRejectedName}
           onAction={handleAction}
           onToggleChat={toggleChat}
-          onOpenThemes={() => setIsThemeModalOpen(true)}
           onOpenDevConsole={() => setIsDevConsoleOpen(true)}
           onToggleMute={toggleMute}
           isMuted={isMuted}
@@ -321,18 +345,22 @@ export function App() {
         />
       )}
 
-      <ThemeSelectorModal
-        isOpen={isThemeModalOpen}
-        onClose={() => setIsThemeModalOpen(false)}
-      />
-
       <DevConsoleModal
         isOpen={isDevConsoleOpen}
         onClose={() => setIsDevConsoleOpen(false)}
         onRunCommand={(commandStr) => handleAction('dev-command', { commandStr })}
       />
 
-      {toastMessage && <div className="floating-toast info">{toastMessage}</div>}
+      {toastMessage && (
+        <div
+          className="floating-toast info"
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}
+        >
+          {toastMessage.kind === 'warn' && <AlertIcon size={15} color="#fbbf24" />}
+          {toastMessage.kind === 'crown' && <CrownIcon size={15} color="#fbbf24" />}
+          <span>{toastMessage.text}</span>
+        </div>
+      )}
     </div>
   );
 }

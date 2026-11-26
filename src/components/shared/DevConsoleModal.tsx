@@ -1,5 +1,6 @@
 // src/components/shared/DevConsoleModal.tsx
 import React, { useState } from 'react';
+import { CloseIcon, WrenchIcon } from './GameIcons';
 
 interface DevConsoleModalProps {
   isOpen: boolean;
@@ -48,9 +49,12 @@ export const DevConsoleModal: React.FC<DevConsoleModalProps> = ({
     <div className="modal-backdrop" onClick={onClose}>
       <div className="dev-console-box" onClick={(e) => e.stopPropagation()}>
         <div className="dev-console-header">
-          <span>🔧 Host Dev Console</span>
-          <button type="button" className="icon-close-btn small" onClick={onClose}>
-            ✕
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <WrenchIcon size={15} />
+            <span>Dev Console</span>
+          </span>
+          <button type="button" className="icon-close-btn small" onClick={onClose} aria-label="Close">
+            <CloseIcon size={14} />
           </button>
         </div>
         <div className="dev-console-logs">

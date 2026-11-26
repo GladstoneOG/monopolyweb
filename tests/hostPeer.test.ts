@@ -252,6 +252,61 @@ describe('Host-and-Peer Controller, Authorization & Host Migration', () => {
       nextSnap.players[0].position = 35; // 24 spaces
       expect(computeAnimationHoldMs(prevSnap, nextSnap)).toBe(3400);
 
+      // Bot Chance/Chest card hold guarantees >= 3000ms reading time AFTER hop & card fly-in
+      const cardSnap = cloneState(prevSnap);
+      cardSnap.players[0].position = 7; // 7 spaces
+      cardSnap.phase = 'card_drawn';
+      cardSnap.currentCard = { id: 'ch_dividend', text: 'Dividend', action: 'give_money', amount: 50 };
+      const cardHold = computeAnimationHoldMs(prevSnap, cardSnap);
+      expect(cardHold).toBeGreaterThanOrEqual(3650);
+
+      host.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('holds bot Chance card visibly for 3 seconds before bot clicks OK', () => {
+    vi.useFakeTimers();
+    try {
+      const initialRoom = createLobbyRoom({
+        code: 'CARD',
+        host: { id: 'host_1', sessionId: 's_host', name: 'Alice', avatar: DEFAULT_AVATAR },
+        rules: { ruleset: 'Get Rich', startingCash: 1500, turnLimit: 0 },
+      });
+
+      const host = new HostController({
+        initialRoom,
+        hostPeerId: 'host_1',
+        botDelayMs: 600,
+        effectDelayScale: 1,
+        transport: { sendToPeer: () => {}, broadcast: () => {} },
+        callbacks: { onStateChange: () => {}, onChatMessage: () => {} },
+      });
+
+      host.addBot();
+      host.startGame();
+      vi.advanceTimersByTime(2700); // past intro
+
+      // Pass turn to Bot (turnIndex 1)
+      host.getRoom().turnIndex = 1;
+      host.getRoom().phase = 'roll';
+      host.dispatchLocalAction('dev-command', { commandStr: 'setroll 3 4' }); // 7 -> Chance tile 7
+      host.dispatchLocalAction('roll-dice', { power: 50 });
+      expect(host.getRoom().phase).toBe('rolling_animation');
+
+      // Resolve roll (2200ms) -> bot lands on Chance (7 steps = 2320ms hop + 650ms fly + 3000ms hold = 5970ms)
+      vi.advanceTimersByTime(2200);
+      expect(host.getRoom().phase).toBe('card_drawn');
+
+      // After 2500ms, bot MUST still be showing the Chance card!
+      vi.advanceTimersByTime(2500);
+      expect(host.getRoom().phase).toBe('card_drawn');
+
+      // After total > 6000ms, bot dismisses the card cleanly
+      vi.advanceTimersByTime(3800);
+      expect(host.getRoom().phase).not.toBe('card_drawn');
+
       host.dispose();
     } finally {
       vi.useRealTimers();
