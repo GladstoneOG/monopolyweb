@@ -31,6 +31,8 @@ interface DeedModalProps {
   myPlayerId: string;
   isMyTurn: boolean;
   ruleset?: Ruleset;
+  canBuildNow?: boolean;
+  onOpenBuild?: () => void;
   onClose: () => void;
   onProposeTrade: (ownerId: string, tileIndex: number) => void;
 }
@@ -44,6 +46,8 @@ export const DeedModal: React.FC<DeedModalProps> = React.memo(
     myPlayerId,
     isMyTurn,
     ruleset = 'Get Rich',
+    canBuildNow,
+    onOpenBuild,
     onClose,
     onProposeTrade,
   }) => {
@@ -379,6 +383,11 @@ export const DeedModal: React.FC<DeedModalProps> = React.memo(
               </div>
 
               <div className="deed-actions">
+                {canBuildNow && onOpenBuild && (
+                  <button type="button" className="btn-gold" onClick={onOpenBuild}>
+                    <LandmarkIcon size={15} /> Build
+                  </button>
+                )}
                 {owner && owner.id !== myPlayerId && (
                   <button
                     type="button"

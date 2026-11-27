@@ -8,7 +8,7 @@ import {
   ClockIcon,
   DicesIcon,
   KeyIcon,
-  WrenchIcon,
+  LandmarkIcon,
 } from '../shared/GameIcons';
 import { PowerBarRollButton } from './PowerBarRollButton';
 
@@ -19,10 +19,10 @@ interface BottomActionHUDProps {
   ruleset: Ruleset;
   isAnimating: boolean;
   isDiceRolling: boolean;
-  isHost: boolean;
+  canBuild: boolean;
   onAction: (action: MonopolyActionType, payload?: unknown) => void;
+  onOpenBuild: () => void;
   onOpenManage: () => void;
-  onOpenDevConsole: () => void;
 }
 
 export const BottomActionHUD: React.FC<BottomActionHUDProps> = React.memo(
@@ -33,10 +33,10 @@ export const BottomActionHUD: React.FC<BottomActionHUDProps> = React.memo(
     ruleset,
     isAnimating,
     isDiceRolling,
-    isHost,
+    canBuild,
     onAction,
+    onOpenBuild,
     onOpenManage,
-    onOpenDevConsole,
   }) => {
     const isMyTurn = activePlayer?.id === myPlayerId;
 
@@ -130,6 +130,17 @@ export const BottomActionHUD: React.FC<BottomActionHUDProps> = React.memo(
           )}
         </div>
 
+        {isMyTurn && canBuild && !isAnimating && !isDiceRolling && (
+          <button
+            type="button"
+            className="unified-hud-build-btn"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            onClick={onOpenBuild}
+          >
+            <LandmarkIcon size={15} /> Build
+          </button>
+        )}
+
         <button
           type="button"
           className="unified-hud-manage-btn"
@@ -138,18 +149,6 @@ export const BottomActionHUD: React.FC<BottomActionHUDProps> = React.memo(
         >
           <BuildingIcon size={15} /> Properties
         </button>
-
-        {isHost && (
-          <button
-            type="button"
-            className="unified-hud-dev-btn"
-            title="Host Dev Console (~)"
-            style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
-            onClick={onOpenDevConsole}
-          >
-            <WrenchIcon size={15} />
-          </button>
-        )}
       </div>
     );
   }

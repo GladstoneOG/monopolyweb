@@ -139,6 +139,7 @@ export function createLobbyRoom(params: {
     pendingForceAcquire: null,
     pendingRent: null,
     landedBuildMaxHouses: getMaxRegularBuildings(rules.ruleset),
+    turnBuild: null,
     casinoState: null,
     lastActionDetail: null,
     winReason: null,
@@ -197,6 +198,7 @@ export function startGame(
   state.pendingForceAcquire = null;
   state.pendingRent = null;
   state.landedBuildMaxHouses = getMaxRegularBuildings(state.rules.ruleset);
+  state.turnBuild = null;
   state.casinoState = null;
   state.lastActionDetail = null;
   state.winReason = null;
@@ -331,6 +333,7 @@ function advanceTurnToNextPlayer(state: RoomState, events: EngineEvent[], announ
   }
 
   state.turnCount += 1;
+  state.turnBuild = null;
   if (checkTurnLimit(state, events)) {
     return;
   }
@@ -369,6 +372,7 @@ function sendPlayerToJail(state: RoomState, player: PlayerState, events: EngineE
   player.jailTurns = 0;
   player.rollCount = 0;
   player.doublesRolled = false; // Bug Fix #11
+  state.turnBuild = null;
   addChat(events, `${player.name} was sent to Jail.`);
   setEndTurnPhase(state, player, events);
 }
@@ -494,6 +498,17 @@ function handleLandedAction(
   if (tile.type === 'go') {
     if (isGetRich) {
       const landmarkLvl = getLandmarkLevel(state.rules.ruleset);
+      const anyUpgradeableOwned = state.board.some(
+        (t) => t.type === 'property' && t.owner === player.id && t.houses < landmarkLvl
+      );
+      if (anyUpgradeableOwned) {
+        state.turnBuild = {
+          kind: 'go',
+          tileIndex: 0,
+          maxHouses: landmarkLvl,
+          usedGoBuild: false,
+        };
+      }
       const ownedProps = state.board.filter(
         (t) =>
           t.type === 'property' &&
@@ -523,9 +538,11 @@ function handleLandedAction(
       const maxReg = getMaxRegularBuildings(state.rules.ruleset);
       const landmarkLvl = getLandmarkLevel(state.rules.ruleset);
       if (isGetRich && tile.type === 'property' && !tile.mortgaged && tile.houses < landmarkLvl) {
+        const maxH = tile.houses >= maxReg ? landmarkLvl : maxReg;
         state.phase = 'landed_build';
         // Strict Get Rich rule: Landmark can ONLY be built if tile ALREADY had max regular buildings (3) when landed on
-        state.landedBuildMaxHouses = tile.houses >= maxReg ? landmarkLvl : maxReg;
+        state.landedBuildMaxHouses = maxH;
+        state.turnBuild = { kind: 'landed', tileIndex: tile.index, maxHouses: maxH };
       } else {
         setEndTurnPhase(state, player, events);
       }
@@ -896,6 +913,7 @@ function trySettleActiveDebt(
 
   const pendingLanding = debt.pendingLandingDiceSum;
   state.activeDebt = null;
+  state.turnBuild = null;
   refreshAllNetWorths(state.players, state.board);
 
   // Bug Fix #14: If debt came from 3rd-turn Jail fine, resolve landing now
@@ -967,6 +985,7 @@ function handleBankruptcyResolution(
   }
 
   state.activeDebt = null;
+  state.turnBuild = null;
   refreshAllNetWorths(state.players, state.board);
 
   // Check both last-standing AND Get Rich special wins after creditor receives assets!
@@ -1306,6 +1325,7 @@ export function applyMonopolyAction(
         return { state: prevState, changed: false, events: [] };
       }
 
+      state.turnBuild = null;
       state.lastActionDetail = null;
       const pObj = (payload && typeof payload === 'object' ? payload : {}) as {
         power?: number;
@@ -1399,6 +1419,7 @@ export function applyMonopolyAction(
         return { state: prevState, changed: false, events: [] };
       }
 
+      state.turnBuild = null;
       state.lastActionDetail = null;
       let d1: number;
       let d2: number;
@@ -1473,8 +1494,10 @@ export function applyMonopolyAction(
       }
 
       if (isGetRich && tile.type === 'property') {
+        const maxH = getMaxRegularBuildings(state.rules.ruleset);
         state.phase = 'landed_build';
-        state.landedBuildMaxHouses = getMaxRegularBuildings(state.rules.ruleset);
+        state.landedBuildMaxHouses = maxH;
+        state.turnBuild = { kind: 'landed', tileIndex: tile.index, maxHouses: maxH };
       } else {
         setEndTurnPhase(state, player, events);
       }
@@ -1553,7 +1576,11 @@ export function applyMonopolyAction(
     }
 
     case 'sell-house': {
-      if (!['roll', 'end_turn', 'bankrupt_decision'].includes(state.phase)) {
+      if (
+        !['roll', 'end_turn', 'bankrupt_decision', 'landed_build', 'go_build_select'].includes(
+          state.phase
+        )
+      ) {
         return { state: prevState, changed: false, events: [] };
       }
       const tileIndex = typeof payload === 'number' ? payload : -1;
@@ -1588,7 +1615,11 @@ export function applyMonopolyAction(
     }
 
     case 'mortgage-property': {
-      if (!['roll', 'end_turn', 'bankrupt_decision'].includes(state.phase)) {
+      if (
+        !['roll', 'end_turn', 'bankrupt_decision', 'landed_build', 'go_build_select'].includes(
+          state.phase
+        )
+      ) {
         return { state: prevState, changed: false, events: [] };
       }
       const tileIndex = typeof payload === 'number' ? payload : -1;
@@ -1631,7 +1662,7 @@ export function applyMonopolyAction(
     }
 
     case 'unmortgage-property': {
-      if (!['roll', 'end_turn'].includes(state.phase)) {
+      if (!['roll', 'end_turn', 'landed_build', 'go_build_select'].includes(state.phase)) {
         return { state: prevState, changed: false, events: [] };
       }
       const tileIndex = typeof payload === 'number' ? payload : -1;
@@ -1715,6 +1746,7 @@ export function applyMonopolyAction(
       player.money -= 100;
       const oldPos = player.position;
       player.position = targetIndex;
+      state.turnBuild = null;
       state.lastActionDetail = { type: 'airport', tileIndex: targetIndex };
 
       if (player.position < oldPos) {
@@ -1776,9 +1808,11 @@ export function applyMonopolyAction(
         return { state, changed: true, events };
       }
 
+      const maxH = faTile.houses >= maxReg ? landmarkLvl : maxReg;
       state.phase = 'landed_build';
       // Strict Get Rich rule: Landmark upgrade unlocked ONLY if acquired tile already had max regular buildings (3)
-      state.landedBuildMaxHouses = faTile.houses >= maxReg ? landmarkLvl : maxReg;
+      state.landedBuildMaxHouses = maxH;
+      state.turnBuild = { kind: 'landed', tileIndex: faTile.index, maxHouses: maxH };
       return { state, changed: true, events };
     }
 
@@ -1868,7 +1902,12 @@ export function applyMonopolyAction(
     }
 
     case 'landed-build': {
-      if (state.phase !== 'landed_build') {
+      const canReopenLandedBuild =
+        isGetRich &&
+        (state.phase === 'end_turn' || state.phase === 'roll') &&
+        state.turnBuild?.kind === 'landed' &&
+        state.turnBuild.tileIndex === player.position;
+      if (state.phase !== 'landed_build' && !canReopenLandedBuild) {
         return { state: prevState, changed: false, events: [] };
       }
       const { tileIndex, count } =
@@ -1893,7 +1932,10 @@ export function applyMonopolyAction(
         return { state: prevState, changed: false, events: [] };
       }
 
-      const maxHouses = state.landedBuildMaxHouses;
+      const maxHouses =
+        state.turnBuild?.kind === 'landed'
+          ? state.turnBuild.maxHouses
+          : state.landedBuildMaxHouses;
       if (lbTile.houses + count > maxHouses) {
         return { state: prevState, changed: false, events: [] };
       }
@@ -1932,7 +1974,13 @@ export function applyMonopolyAction(
     }
 
     case 'go-build': {
-      if (state.phase !== 'go_build_select' || !isGetRich) {
+      const canReopenGoBuild =
+        isGetRich &&
+        (state.phase === 'end_turn' || state.phase === 'roll') &&
+        state.turnBuild?.kind === 'go' &&
+        !state.turnBuild.usedGoBuild &&
+        player.position === 0;
+      if (!isGetRich || (state.phase !== 'go_build_select' && !canReopenGoBuild)) {
         return { state: prevState, changed: false, events: [] };
       }
       const tileIndex = typeof payload === 'number' ? payload : -1;
@@ -1952,6 +2000,9 @@ export function applyMonopolyAction(
 
       player.money -= cost;
       tile.houses += 1;
+      if (state.turnBuild?.kind === 'go') {
+        state.turnBuild.usedGoBuild = true;
+      }
       const isLandmark = tile.houses >= landmarkLvl;
       if (isLandmark) {
         state.lastActionDetail = { type: 'landmark', tileIndex };
@@ -1962,7 +2013,9 @@ export function applyMonopolyAction(
         `${player.name} built a ${label} on ${tile.name} via GO bonus ($${cost}).`
       );
       refreshAllNetWorths(state.players, state.board);
-      setEndTurnPhase(state, player, events);
+      if (state.phase === 'go_build_select') {
+        setEndTurnPhase(state, player, events);
+      }
       return { state, changed: true, events };
     }
 

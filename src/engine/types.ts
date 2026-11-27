@@ -236,6 +236,13 @@ export interface ForcedCardRequest {
   cardActionOrId: string;
 }
 
+export interface TurnBuildState {
+  kind: 'landed' | 'go';
+  tileIndex: number;
+  maxHouses: number;
+  usedGoBuild?: boolean;
+}
+
 export type GameLifecycle = 'lobby' | 'playing' | 'gameover';
 
 export interface RoomState {
@@ -260,6 +267,7 @@ export interface RoomState {
   pendingForceAcquire: PendingForceAcquire | null;
   pendingRent: PendingRent | null;
   landedBuildMaxHouses: number;
+  turnBuild?: TurnBuildState | null;
   casinoState: CasinoState | null;
   lastActionDetail: LastActionDetail | null;
   winReason: string | null;

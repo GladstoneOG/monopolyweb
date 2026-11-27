@@ -12,6 +12,7 @@ import type {
   PlayerState,
   Ruleset,
   TileState,
+  TurnBuildState,
 } from '../../engine/types';
 import { sfx } from '../../utils/audio';
 import { getLandmarkName } from '../board/CityLandmarks';
@@ -51,6 +52,9 @@ interface PhaseDecisionModalsProps {
   pendingRent: PendingRent | null;
   pendingForceAcquire: PendingForceAcquire | null;
   landedBuildMaxHouses: number;
+  turnBuild: TurnBuildState | null;
+  isManualBuildOpen: boolean;
+  onCloseManualBuild: () => void;
   winReason: string | null;
   onAction: (action: MonopolyActionType, payload?: unknown) => void;
   onOpenBuildManager: () => void;
@@ -76,6 +80,9 @@ export const PhaseDecisionModals: React.FC<PhaseDecisionModalsProps> = React.mem
     pendingRent,
     pendingForceAcquire,
     landedBuildMaxHouses,
+    turnBuild,
+    isManualBuildOpen,
+    onCloseManualBuild,
     winReason,
     onAction,
     onOpenBuildManager,
@@ -512,13 +519,20 @@ export const PhaseDecisionModals: React.FC<PhaseDecisionModalsProps> = React.mem
 
         {/* 9. Get Rich: Landed Instant Build */}
         {!isAnimating &&
-          phase === 'landed_build' &&
           isMyTurn &&
           activePlayer &&
           landedTile?.type === 'property' &&
+          !landedTile.mortgaged &&
+          landedTile.owner === myPlayerId &&
+          (phase === 'landed_build' ||
+            (isManualBuildOpen &&
+              turnBuild?.kind === 'landed' &&
+              activePlayer.position === turnBuild.tileIndex)) &&
           (() => {
             const tiers = isGetRich ? [1, 2, 3, 4] : [1, 2, 3, 4, 5];
             const landmarkTarget = getLandmarkLevel(ruleset);
+            const effectiveMaxHouses =
+              turnBuild?.kind === 'landed' ? turnBuild.maxHouses : landedBuildMaxHouses;
             const landmarkName = getLandmarkName(landedTile.index);
             const currentTierText = isLandmarkTier(landedTile.houses, ruleset)
               ? isGetRich
@@ -557,14 +571,15 @@ export const PhaseDecisionModals: React.FC<PhaseDecisionModalsProps> = React.mem
                 )}
                 <div className="popup-sub-note">
                   <strong>{landedTile.name}</strong> · <strong>{currentTierText}</strong> · $
-                  {landedTile.housePrice}/tier
+                  {landedTile.housePrice}/tier · Cash:{' '}
+                  <strong>${activePlayer.money.toLocaleString()}</strong>
                 </div>
 
                 <div className="landed-build-list">
                   {tiers.map((target) => {
                     const isLandmark = target === landmarkTarget;
                     const already = landedTile.houses >= target;
-                    const allowed = target <= landedBuildMaxHouses;
+                    const allowed = target <= effectiveMaxHouses;
                     const countNeeded = target - landedTile.houses;
                     const cost = countNeeded * (landedTile.housePrice ?? 0);
                     const prevTierReq = landmarkTarget - 1;
@@ -575,11 +590,11 @@ export const PhaseDecisionModals: React.FC<PhaseDecisionModalsProps> = React.mem
                       activePlayer.money >= cost &&
                       (!isLandmark ||
                         (landedTile.houses === prevTierReq &&
-                          landedBuildMaxHouses === landmarkTarget));
+                          effectiveMaxHouses === landmarkTarget));
 
                     const reason = already
                       ? 'Built'
-                      : isLandmark && landedBuildMaxHouses < landmarkTarget
+                      : isLandmark && effectiveMaxHouses < landmarkTarget
                       ? 'Revisit to unlock'
                       : !allowed
                       ? 'Revisit to unlock'
@@ -622,23 +637,41 @@ export const PhaseDecisionModals: React.FC<PhaseDecisionModalsProps> = React.mem
                   })}
                 </div>
 
-                <button
-                  type="button"
-                  className="btn-secondary popup-full-btn"
-                  disabled={isAnimating}
-                  onClick={() => onAction('landed-build-done')}
-                >
-                  Done
-                </button>
+                <div className="popup-btn-row" style={{ marginTop: 8 }}>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    disabled={isAnimating}
+                    onClick={() => {
+                      onCloseManualBuild();
+                      if (phase === 'landed_build') onAction('landed-build-done');
+                      onOpenBuildManager();
+                    }}
+                  >
+                    <BuildingIcon size={14} /> Properties
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    disabled={isAnimating}
+                    onClick={() => {
+                      onCloseManualBuild();
+                      if (phase === 'landed_build') onAction('landed-build-done');
+                    }}
+                  >
+                    Done
+                  </button>
+                </div>
               </div>
             );
           })()}
 
         {/* 10. Get Rich: Exact GO Landing Free Build Select */}
         {!isAnimating &&
-          phase === 'go_build_select' &&
           isMyTurn &&
           activePlayer &&
+          (phase === 'go_build_select' ||
+            (isManualBuildOpen && turnBuild?.kind === 'go' && !turnBuild.usedGoBuild)) &&
           (() => {
             const landmarkLevel = getLandmarkLevel(ruleset);
             const buildable = board.filter(
@@ -654,7 +687,10 @@ export const PhaseDecisionModals: React.FC<PhaseDecisionModalsProps> = React.mem
                   <h3>
                     <CrosshairIcon size={18} /> GO Bonus
                   </h3>
-                  <p>Upgrade one property at standard cost.</p>
+                  <p>
+                    Upgrade one property at standard cost. (Cash: $
+                    {activePlayer.money.toLocaleString()})
+                  </p>
                   <div className="go-bonus-list">
                     {buildable.length === 0 ? (
                       <div className="muted-note" style={{ padding: 12 }}>
@@ -687,6 +723,7 @@ export const PhaseDecisionModals: React.FC<PhaseDecisionModalsProps> = React.mem
                               className="btn-primary mini"
                               disabled={!afford}
                               onClick={() => {
+                                onCloseManualBuild();
                                 onAction('go-build', prop.index);
                                 sfx.playUpgrade();
                               }}
@@ -704,13 +741,29 @@ export const PhaseDecisionModals: React.FC<PhaseDecisionModalsProps> = React.mem
                       })
                     )}
                   </div>
-                  <button
-                    type="button"
-                    className="btn-secondary popup-full-btn"
-                    onClick={() => onAction('go-build-skip')}
-                  >
-                    Skip
-                  </button>
+                  <div className="popup-btn-row" style={{ marginTop: 8 }}>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => {
+                        onCloseManualBuild();
+                        if (phase === 'go_build_select') onAction('go-build-skip');
+                        onOpenBuildManager();
+                      }}
+                    >
+                      <BuildingIcon size={14} /> Properties
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      onClick={() => {
+                        onCloseManualBuild();
+                        if (phase === 'go_build_select') onAction('go-build-skip');
+                      }}
+                    >
+                      Close
+                    </button>
+                  </div>
                 </div>
               </div>
             );

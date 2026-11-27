@@ -12,6 +12,7 @@ import type {
   PlayerState,
   Ruleset,
   TileState,
+  TurnBuildState,
 } from '../../engine/types';
 import { sfx } from '../../utils/audio';
 import { getLandmarkName } from '../board/CityLandmarks';
@@ -30,6 +31,8 @@ interface BuildManagerModalProps {
   me: PlayerState | null;
   isMyTurn: boolean;
   ruleset: Ruleset;
+  turnBuild?: TurnBuildState | null;
+  onOpenGetRichBuild?: () => void;
   onAction: (action: MonopolyActionType, payload?: unknown) => void;
   onClose: () => void;
 }
@@ -52,7 +55,17 @@ function getBuildStatusLabel(tile: TileState, ruleset: Ruleset): string {
 }
 
 export const BuildManagerModal: React.FC<BuildManagerModalProps> = React.memo(
-  ({ isOpen, board, me, isMyTurn, ruleset, onAction, onClose }) => {
+  ({
+    isOpen,
+    board,
+    me,
+    isMyTurn,
+    ruleset,
+    turnBuild,
+    onOpenGetRichBuild,
+    onAction,
+    onClose,
+  }) => {
     const grouped = useMemo(() => {
       if (!me) return [];
       const groups: Record<string, TileState[]> = {
@@ -134,6 +147,21 @@ export const BuildManagerModal: React.FC<BuildManagerModalProps> = React.memo(
                         const currentRent = calculateTileRent(tile, board, 7, false, ruleset);
                         const statusLabel = getBuildStatusLabel(tile, ruleset);
                         const mult = getGetRichRentMultiplier(tile, board, ruleset);
+                        const canBuildGetRichTile = Boolean(
+                          isGetRich &&
+                            isProp &&
+                            !tile.mortgaged &&
+                            isMyTurn &&
+                            turnBuild &&
+                            ((turnBuild.kind === 'landed' &&
+                              turnBuild.tileIndex === tile.index &&
+                              me.position === tile.index &&
+                              tile.houses < turnBuild.maxHouses) ||
+                              (turnBuild.kind === 'go' &&
+                                !turnBuild.usedGoBuild &&
+                                me.position === 0 &&
+                                tile.houses < landmarkLevel))
+                        );
 
                         return (
                           <div
@@ -154,6 +182,15 @@ export const BuildManagerModal: React.FC<BuildManagerModalProps> = React.memo(
                             </div>
 
                             <div className="build-prop-actions">
+                              {canBuildGetRichTile && onOpenGetRichBuild && (
+                                <button
+                                  type="button"
+                                  className="build-action-btn build-add"
+                                  onClick={onOpenGetRichBuild}
+                                >
+                                  <BuildingIcon size={13} /> Build
+                                </button>
+                              )}
                               {isProp && !tile.mortgaged && !isGetRich && (
                                 <button
                                   type="button"

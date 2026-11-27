@@ -1,7 +1,7 @@
 // src/components/board/MonopolyTable.tsx
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AIRPORT_TILE_INDEX, PROPERTY_COLORS } from '../../engine/boardData';
-import { getGetRichRentMultiplier, isLandmarkTier } from '../../engine/rent';
+import { getGetRichRentMultiplier, getLandmarkLevel, isLandmarkTier } from '../../engine/rent';
 import type { MonopolyActionType, PropertyColor, RoomState } from '../../engine/types';
 import type { PeerLinkMode } from '../../net/protocol';
 import { sfx } from '../../utils/audio';
@@ -64,7 +64,7 @@ interface MonopolyTableProps {
   tradeRejectedName: string | null;
   onAction: (action: MonopolyActionType, payload?: unknown) => void;
   onToggleChat: () => void;
-  onOpenDevConsole: () => void;
+  onTriggerHiddenDev?: () => void;
   onToggleMute: () => void;
   isMuted: boolean;
   onRestartGame: () => void;
@@ -96,7 +96,7 @@ export const MonopolyTable: React.FC<MonopolyTableProps> = ({
   tradeRejectedName,
   onAction,
   onToggleChat,
-  onOpenDevConsole,
+  onTriggerHiddenDev,
   onToggleMute,
   isMuted,
   onRestartGame,
@@ -112,9 +112,56 @@ export const MonopolyTable: React.FC<MonopolyTableProps> = ({
   const [selectedDeedIndex, setSelectedDeedIndex] = useState<number | null>(null);
   const [detailedPlayerId, setDetailedPlayerId] = useState<string | null>(null);
   const [isBuildManagerOpen, setIsBuildManagerOpen] = useState(false);
+  const [isManualBuildOpen, setIsManualBuildOpen] = useState(false);
   const [tradeDraft, setTradeDraft] = useState<TradeDraftState | null>(null);
   const [tradePickMode, setTradePickMode] = useState<'me' | 'them' | null>(null);
   const [viewingIncomingBoard, setViewingIncomingBoard] = useState(false);
+  const hiddenDevClickRef = useRef<{ count: number; resetAt: number }>({ count: 0, resetAt: 0 });
+
+  const canOpenGetRichBuild = useMemo(() => {
+    if (
+      room.gameState !== 'playing' ||
+      rules.ruleset !== 'Get Rich' ||
+      !isMyTurn ||
+      !activePlayer ||
+      activePlayer.bankrupt ||
+      !room.turnBuild
+    ) {
+      return false;
+    }
+    if (!['landed_build', 'go_build_select', 'end_turn', 'roll'].includes(phase)) {
+      return false;
+    }
+    if (room.turnBuild.kind === 'landed') {
+      const tile = board[room.turnBuild.tileIndex];
+      return Boolean(
+        activePlayer.position === room.turnBuild.tileIndex &&
+          tile &&
+          tile.type === 'property' &&
+          tile.owner === myPlayerId &&
+          !tile.mortgaged &&
+          tile.houses < room.turnBuild.maxHouses
+      );
+    }
+    const landmarkLevel = getLandmarkLevel(rules.ruleset);
+    return Boolean(
+      !room.turnBuild.usedGoBuild &&
+        activePlayer.position === 0 &&
+        board.some(
+          (t) =>
+            t.type === 'property' &&
+            t.owner === myPlayerId &&
+            !t.mortgaged &&
+            t.houses < landmarkLevel
+        )
+    );
+  }, [room.gameState, room.turnBuild, rules.ruleset, isMyTurn, activePlayer, phase, board, myPlayerId]);
+
+  useEffect(() => {
+    if (!canOpenGetRichBuild || phase === 'rolling_animation' || room.gameState !== 'playing') {
+      setIsManualBuildOpen(false);
+    }
+  }, [canOpenGetRichBuild, phase, room.gameState]);
 
   // Board Animation State
   const [isDiceRolling, setIsDiceRolling] = useState(false);
@@ -1440,7 +1487,20 @@ export const MonopolyTable: React.FC<MonopolyTableProps> = ({
       <div className="monopoly-top-middle-header">
         <span
           className="header-mode-pill"
-          style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 5, userSelect: 'none' }}
+          onClick={() => {
+            if (!isHost || !onTriggerHiddenDev) return;
+            const now = Date.now();
+            if (now > hiddenDevClickRef.current.resetAt) {
+              hiddenDevClickRef.current = { count: 1, resetAt: now + 2200 };
+            } else {
+              hiddenDevClickRef.current.count += 1;
+              if (hiddenDevClickRef.current.count >= 7) {
+                hiddenDevClickRef.current = { count: 0, resetAt: 0 };
+                onTriggerHiddenDev();
+              }
+            }
+          }}
         >
           {connectionMode === 'p2p-webrtc' ? (
             <>
@@ -1509,13 +1569,19 @@ export const MonopolyTable: React.FC<MonopolyTableProps> = ({
           ruleset={rules.ruleset}
           isAnimating={isAnimating}
           isDiceRolling={isDiceRolling}
-          isHost={isHost}
+          canBuild={canOpenGetRichBuild}
           onAction={onAction}
+          onOpenBuild={() => {
+            setIsBuildManagerOpen(false);
+            setSelectedDeedIndex(null);
+            setIsManualBuildOpen(true);
+            sfx.playDraw();
+          }}
           onOpenManage={() => {
+            setIsManualBuildOpen(false);
             setIsBuildManagerOpen(true);
             sfx.playDraw();
           }}
-          onOpenDevConsole={onOpenDevConsole}
         />
       )}
 
@@ -1610,9 +1676,13 @@ export const MonopolyTable: React.FC<MonopolyTableProps> = ({
         pendingRent={room.pendingRent}
         pendingForceAcquire={room.pendingForceAcquire}
         landedBuildMaxHouses={room.landedBuildMaxHouses}
+        turnBuild={room.turnBuild ?? null}
+        isManualBuildOpen={isManualBuildOpen}
+        onCloseManualBuild={() => setIsManualBuildOpen(false)}
         winReason={room.winReason}
         onAction={onAction}
         onOpenBuildManager={() => {
+          setIsManualBuildOpen(false);
           setIsBuildManagerOpen(true);
           sfx.playDraw();
         }}
@@ -1641,6 +1711,18 @@ export const MonopolyTable: React.FC<MonopolyTableProps> = ({
         myPlayerId={myPlayerId}
         isMyTurn={isMyTurn}
         ruleset={rules.ruleset}
+        canBuildNow={Boolean(
+          canOpenGetRichBuild &&
+            selectedDeedIndex !== null &&
+            ((room.turnBuild?.kind === 'landed' &&
+              room.turnBuild.tileIndex === selectedDeedIndex) ||
+              room.turnBuild?.kind === 'go')
+        )}
+        onOpenBuild={() => {
+          setSelectedDeedIndex(null);
+          setIsManualBuildOpen(true);
+          sfx.playDraw();
+        }}
         onClose={() => setSelectedDeedIndex(null)}
         onProposeTrade={(ownerId, idx) => openTradeWith(ownerId, idx)}
       />
@@ -1652,6 +1734,12 @@ export const MonopolyTable: React.FC<MonopolyTableProps> = ({
         me={me}
         isMyTurn={isMyTurn}
         ruleset={rules.ruleset}
+        turnBuild={isMyTurn ? room.turnBuild ?? null : null}
+        onOpenGetRichBuild={() => {
+          setIsBuildManagerOpen(false);
+          setIsManualBuildOpen(true);
+          sfx.playDraw();
+        }}
         onAction={onAction}
         onClose={() => setIsBuildManagerOpen(false)}
       />

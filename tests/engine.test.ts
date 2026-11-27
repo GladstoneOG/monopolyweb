@@ -536,4 +536,89 @@ describe('Monopoly & Get Rich Engine — Bug Fixes & Ruleset Verification', () =
     nyc.houses = 5;
     expect(calculateTileRent(nyc, room.board, 7, false, 'Classic')).toBe(4000);
   });
+
+  it('Get Rich: allows reopening build menu after closing and mortgaging other properties in the same turn', () => {
+    // 1. Revisit 3-building property with $20 cash -> close menu -> mortgage two tiles -> build Landmark in same turn
+    const room = makePlayingRoom('Get Rich', 20);
+    room.board[1].owner = 'p1';
+    room.board[1].houses = 3; // housePrice = $50 -> Landmark costs $50
+    room.board[3].owner = 'p1'; // mortgageValue = $30
+    room.board[6].owner = 'p1'; // mortgageValue = $50
+    room.players[0].position = 39;
+    room.nextForcedRoll = [1, 1]; // Doubles! Landing on Bandung (index 1)
+
+    const roll = applyMonopolyAction(room, 'p1', 'roll-dice');
+    const landed = resolveScheduledEffect(roll.state, 'resolve-roll', roll.scheduledEffect!.token);
+    expect(landed.state.phase).toBe('landed_build');
+    expect(landed.state.turnBuild).toEqual({ kind: 'landed', tileIndex: 1, maxHouses: 4 });
+
+    // Player closes build menu to go liquidate funds; doubles transitions phase to 'roll'
+    const closed = applyMonopolyAction(landed.state, 'p1', 'landed-build-done');
+    expect(closed.changed).toBe(true);
+    expect(closed.state.phase).toBe('roll');
+    expect(closed.state.turnBuild).toEqual({ kind: 'landed', tileIndex: 1, maxHouses: 4 });
+
+    // Mortgage Jakarta ($30) and Taipei ($50) -> cash becomes $220 ($20 + $200 GO salary) + $80 = $300
+    // Test with tight cash first: set money to $20 right before mortgage so it truly tests raising $80 from $20
+    closed.state.players[0].money = 20;
+    const m1 = applyMonopolyAction(closed.state, 'p1', 'mortgage-property', 3);
+    expect(m1.changed).toBe(true);
+    expect(m1.state.players[0].money).toBe(50);
+
+    // Reopen build menu via Build button and upgrade Bandung to Landmark (4) while still in 'roll' (doubles)!
+    const reopenedLandmark = applyMonopolyAction(m1.state, 'p1', 'landed-build', {
+      tileIndex: 1,
+      count: 1,
+    });
+    expect(reopenedLandmark.changed).toBe(true);
+    expect(reopenedLandmark.state.board[1].houses).toBe(4);
+    expect(reopenedLandmark.state.phase).toBe('roll'); // Bonus doubles roll preserved!
+
+    // Rolling again clears turnBuild
+    reopenedLandmark.state.nextForcedRoll = [2, 3];
+    const nextRoll = applyMonopolyAction(reopenedLandmark.state, 'p1', 'roll-dice');
+    expect(nextRoll.state.turnBuild).toBeNull();
+
+    // 2. Non-doubles landed_build -> end_turn -> mortgage during end_turn -> build -> still works!
+    const room2 = makePlayingRoom('Get Rich', 10);
+    room2.board[1].owner = 'p1';
+    room2.board[1].houses = 1;
+    room2.board[3].owner = 'p1';
+    room2.players[0].position = 38;
+    room2.nextForcedRoll = [1, 2]; // Non-doubles (pos 1)
+    const r2 = applyMonopolyAction(room2, 'p1', 'roll-dice');
+    const l2 = resolveScheduledEffect(r2.state, 'resolve-roll', r2.scheduledEffect!.token);
+    const done2 = applyMonopolyAction(l2.state, 'p1', 'landed-build-done');
+    expect(done2.state.phase).toBe('end_turn');
+    done2.state.players[0].money = 25;
+    const mort2 = applyMonopolyAction(done2.state, 'p1', 'mortgage-property', 3);
+    expect(mort2.state.players[0].money).toBe(55);
+    const build2 = applyMonopolyAction(mort2.state, 'p1', 'landed-build', { tileIndex: 1, count: 1 });
+    expect(build2.changed).toBe(true);
+    expect(build2.state.board[1].houses).toBe(2);
+    expect(build2.state.phase).toBe('end_turn');
+
+    // 3. GO build: skip popup -> mortgage property -> use GO build once -> second GO build rejected
+    const goRoom = makePlayingRoom('Get Rich', 0);
+    goRoom.board[1].owner = 'p1';
+    goRoom.board[3].owner = 'p1';
+    goRoom.board[6].owner = 'p1';
+    goRoom.players[0].position = 35;
+    goRoom.nextForcedRoll = [2, 3]; // 5 steps -> lands exactly on GO (0)
+    const goRoll = applyMonopolyAction(goRoom, 'p1', 'roll-dice');
+    const goLand = resolveScheduledEffect(goRoll.state, 'resolve-roll', goRoll.scheduledEffect!.token);
+    expect(goLand.state.phase).toBe('go_build_select');
+    const goSkip = applyMonopolyAction(goLand.state, 'p1', 'go-build-skip');
+    expect(goSkip.state.phase).toBe('end_turn');
+    expect(goSkip.state.turnBuild?.kind).toBe('go');
+    goSkip.state.players[0].money = 20;
+    const goMort = applyMonopolyAction(goSkip.state, 'p1', 'mortgage-property', 6);
+    expect(goMort.state.players[0].money).toBe(70);
+    const goBuilt = applyMonopolyAction(goMort.state, 'p1', 'go-build', 1);
+    expect(goBuilt.changed).toBe(true);
+    expect(goBuilt.state.board[1].houses).toBe(1);
+    expect(goBuilt.state.turnBuild?.usedGoBuild).toBe(true);
+    const goSecond = applyMonopolyAction(goBuilt.state, 'p1', 'go-build', 3);
+    expect(goSecond.changed).toBe(false);
+  });
 });

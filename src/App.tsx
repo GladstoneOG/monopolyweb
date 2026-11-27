@@ -66,6 +66,7 @@ export function App() {
   const sessionRef = useRef<RoomSession | null>(null);
   const isChatOpenRef = useRef(isChatOpen);
   isChatOpenRef.current = isChatOpen;
+  const devPassphraseRef = useRef('');
 
   useEffect(() => {
     try {
@@ -121,17 +122,36 @@ export function App() {
     return () => clearInterval(timer);
   }, [room, refreshLobbies]);
 
-  // Keyboard shortcut (`~`) for Host Dev Console
+  // Obscured trigger (`hiddentest`) for Host Dev Console + Escape to close
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === '`' && isHost && room?.gameState === 'playing') {
-        e.preventDefault();
-        setIsDevConsoleOpen((prev) => !prev);
+      if (e.key === 'Escape' && isDevConsoleOpen) {
+        setIsDevConsoleOpen(false);
+        return;
+      }
+      if (!isHost || room?.gameState !== 'playing') return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key.length === 1) {
+        devPassphraseRef.current = (devPassphraseRef.current + e.key.toLowerCase()).slice(-10);
+        if (devPassphraseRef.current === 'hiddentest') {
+          devPassphraseRef.current = '';
+          setIsDevConsoleOpen((prev) => !prev);
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isHost, room?.gameState]);
+  }, [isHost, room?.gameState, isDevConsoleOpen]);
 
   const showToast = useCallback(
     (text: string, kind: 'info' | 'warn' | 'crown' = 'info') => {
@@ -325,7 +345,7 @@ export function App() {
           tradeRejectedName={tradeRejectedName}
           onAction={handleAction}
           onToggleChat={toggleChat}
-          onOpenDevConsole={() => setIsDevConsoleOpen(true)}
+          onTriggerHiddenDev={() => setIsDevConsoleOpen((prev) => !prev)}
           onToggleMute={toggleMute}
           isMuted={isMuted}
           onRestartGame={() => sessionRef.current?.restartGame()}
